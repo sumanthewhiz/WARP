@@ -17,18 +17,14 @@
 //
 //  Architecture
 //  ============
-//  When this brain layer is loaded and a generation call succeeds,
-//  its output OVERWRITES `ContextSnapshot::summary` (and the per-facet
-//  variants) so there is exactly one user-facing summary string per
-//  facet -- the LLM writes it directly.  The algorithmic
-//  cluster->theme summary that the snapshot composer assembled first
-//  is passed into the prompt as a topic hint to keep the model
-//  grounded, but it is not exposed as a separate field.
+//  Polish returns a candidate rewrite; ContextInference decides whether
+//  it can replace the canonical combined summary. Per-facet listings
+//  remain deterministic. The caller only refines single-facet summaries:
+//  cosine grounding alone cannot guarantee that mixed files/web/apps
+//  coverage survives a freeform rewrite. Cluster themes remain prompt hints.
 //
 //  When the brain is absent / fails / times out / produces an
-//  ungrounded output, the snapshot keeps the algorithmic
-//  cluster->theme summary that was already in `summary` -- graceful
-//  degradation, nothing regresses.
+//  ungrounded output, the snapshot keeps its canonical listing.
 //
 //  (Prior versions of this header described a "polishing" stage that
 //  emitted a separate `summaryPolished` field.  That field was
@@ -76,7 +72,7 @@
 //  ====
 //  Several hundred MB resident while loaded; ~1-5 s of CPU per call
 //  (hard 5 s generation timeout).  Off by default (Settings
-//  LlmEnabled); when enabled it runs only for the combined summary,
+//  LlmEnabled); when enabled it runs only for a single-facet combined summary,
 //  on material change, on AC power and while the user is present,
 //  is loaded lazily and unloaded after 10 idle minutes (PERF-1).
 //  The CI build caps its intra-op threads in genai_config.json.

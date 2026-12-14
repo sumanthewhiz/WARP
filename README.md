@@ -808,9 +808,9 @@ edges and persisted context snapshots. See [History layer](#history-layer).
 #### `ContextInference` (`ContextInference.h` / `ContextInference.cpp`)
 
 A **dynamic, sentence-encoder-clustered** context composer that reads recent
-activity from `ActivityStore` and composes a **context summary** (since v5.17, a
-single rich deterministic line per facet)
-describing what the user is actively doing — using the actual document names,
+activity from `ActivityStore` and composes a **context summary** with up to three
+facet-balanced lines, preserving active-focus and observation labels.
+It uses the actual document names,
 browser tab titles, and application titles observed, **not** a fixed list of
 pre-defined topic buckets.
 
@@ -918,8 +918,8 @@ pre-defined topic buckets.
      at 4 words — then dedups any phrase contained in (or containing) one
      already taken. The top **3** distinct phrases are joined into a
      single grounded line `User is <verb> <P1>, <P2> and <P3><app-clause>`,
-     where the verb is facet-derived (`working on` for the combined /
-     files view, `researching` for websites, `working across` for apps)
+     where the verb is facet-derived (`working on` for files,
+     `researching` for websites, `working across` for apps)
      and the optional app clause names up to two friendly apps
      (` in <App>` or ` across <A> and <B>`). This path runs **with or
      without** the sentence-encoder — clustering only changes which titles
@@ -927,13 +927,21 @@ pre-defined topic buckets.
      title is used. *Example:* `auth.cpp` + `login.ts` + `session.go` in
      VS Code → `"User is working on Auth, Login and Session in Visual
      Studio Code"`.
-   - **Optional LLM refinement (off by default).** Only when `LlmEnabled` is
-     set and the refiner is available, the compose is a periodic one (never a
-     client's request path), the PC is on AC power (unless
-     `LlmAllowedOnBattery`) and the user is present (active or passive), the
-     combined *All* listing and its items plus the token hint are passed to
-     `LlmSummarizer::Polish` — and only when those inputs changed (otherwise the
-     previous result is reused). The rewrite **replaces** the listing only
+   - **Combined facet coverage.** The *All* summary selects a representative
+     line from every nonempty files/websites/apps facet before taking additional
+     detail, up to three lines total. Facet order follows evidence salience;
+     busy browser/app activity cannot consume every slot and hide admitted file
+     opens. Remaining slots are filled round-robin, with identical lines deduplicated.
+     Sparse windows follow the same coverage rule without inventing focus time:
+     an `Opened` file remains an opening observation, not an editing claim.
+     URL activity belongs to Websites even when hosted by a nonbrowser application.
+   - **Optional LLM refinement (off by default).** Only single-facet *All*
+     summaries are eligible. `LlmEnabled` must be set, the refiner available,
+     the compose periodic (never a client's request path), the PC on AC power
+     (unless `LlmAllowedOnBattery`) and the user present (active or passive).
+     Activity items and the token hint are passed to `LlmSummarizer::Polish`
+     only when those inputs changed (otherwise the previous result is reused).
+     The rewrite **replaces** the canonical listing only
      when it (a) survives the LLM's own anti-hallucination / anti-echo
      gates **and** (b) is at least as grounded in the joined window
      titles as the listing — granite cosine with a 0.02 tolerance
@@ -944,6 +952,9 @@ pre-defined topic buckets.
      the 0.6B model's output was rejected 75–90 % of the time, dropped activity
      breadth, and was on average *less* grounded (cos-to-titles 0.906 vs
      0.920) — which is why it is gated and disabled by default.
+     Multi-facet summaries keep the deterministic coverage-preserving listing;
+     semantic similarity alone is not proof that every category survived a rewrite.
+     Granite still embeds the final canonical combined text when an embedding is produced.
    - Builds **`current_entities`** — the entities behind the snapshot with keys
      that join against the ranking API: key, type, display, cleaned title, app,
      role (`focus`, `reference` or `communication`), active seconds inside the

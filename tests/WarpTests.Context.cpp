@@ -79,6 +79,57 @@ namespace
         }
     };
 
+    void AddMixedSummaryEvidence(Fixture& f, bool withFocus)
+    {
+        f.context.SetEntityStore(nullptr);
+        if (withFocus)
+        {
+            auto web = f.Focus(600);
+            web.startMs = (f.now - 900) * 1000; web.endMs = (f.now - 300) * 1000;
+            web.exeName = L"msedge.exe"; web.exePath = L"C:\\WarpQuality\\msedge.exe";
+            web.docDisplay = L"https://example.invalid/architecture";
+            web.docKey = EntityKey::UrlKey(web.docDisplay); web.docType = "url";
+            web.windowTitle = L"Architecture reference - Microsoft Edge";
+            REQUIRE(f.store.RecordFocus(web));
+            auto app = f.Focus(240);
+            app.startMs = (f.now - 300) * 1000; app.endMs = (f.now - 60) * 1000;
+            app.idleSecs = 0; app.exeName = L"OUTLOOK.EXE"; app.exePath = L"C:\\WarpQuality\\OUTLOOK.EXE";
+            app.docKey.clear(); app.docType.clear(); app.docDisplay.clear();
+            app.windowTitle = L"Project planning - Outlook";
+            REQUIRE(f.store.RecordFocus(app));
+        }
+        for (int i = 0; i < 3; ++i)
+        {
+            BrowseEventRecord page;
+            page.eventMs = (f.now - 10 - i) * 1000;
+            page.url = L"https://example.invalid/observed/" + std::to_wstring(i);
+            page.title = L"Observed reference " + std::to_wstring(i);
+            page.browser = L"Microsoft Edge"; page.ctx.confidence = 1;
+            REQUIRE(f.store.RecordBrowse(page));
+            FileEventRecord file;
+            file.eventMs = (f.now - 60 - i) * 1000;
+            file.path = L"C:\\WarpQuality\\opened-guide-" + std::to_wstring(i) + L".md";
+            file.action = L"OPEN"; file.source = L"recent"; file.ctx.confidence = .6;
+            REQUIRE(f.store.RecordFile(file));
+        }
+        LaunchEventRecord app;
+        app.eventMs = (f.now - 30) * 1000;
+        app.exeName = L"notepad.exe"; app.exePath = L"C:\\WarpQuality\\notepad.exe";
+        app.ctx.confidence = 1;
+        REQUIRE(f.store.RecordLaunch(app));
+    }
+
+    void CheckCombinedFacetCoverage(const ContextSnapshot& snapshot)
+    {
+        REQUIRE(!snapshot.summaryFiles.empty());
+        REQUIRE(!snapshot.summaryWebsites.empty());
+        REQUIRE(!snapshot.summaryApps.empty());
+        CHECK(snapshot.summary.size() <= 3);
+        for (const auto* facet : {&snapshot.summaryFiles, &snapshot.summaryWebsites, &snapshot.summaryApps})
+            CHECK(std::find(snapshot.summary.begin(), snapshot.summary.end(), facet->front()) != snapshot.summary.end());
+        CHECK_EQ(std::set<std::string>(snapshot.summary.begin(), snapshot.summary.end()).size(), snapshot.summary.size());
+    }
+
     std::wstring Wide(const WarpJson::Value& v, const char* field)
     {
         return EntityKey::FromUtf8(v.get(field).asString());
@@ -258,6 +309,84 @@ TEST(Context, CanonicalEvidenceIncludesObservationsEvenWithActiveFocus)
     CHECK(!snapshot.summaryFiles.empty());
 }
 
+TEST(Context, CombinedSummaryKeepsFileOpensAlongsideFocusedWebAndApps)
+{
+    Fixture f;
+    AddMixedSummaryEvidence(f, true);
+    const auto snapshot = f.Snapshot();
+    CheckCombinedFacetCoverage(snapshot);
+    CHECK_EQ(snapshot.focusSeconds, 840);
+    CHECK(snapshot.summaryFiles.front().find("Opened") != std::string::npos);
+    CHECK(snapshot.summaryFiles.front().find("opened-guide-0.md") != std::string::npos);
+    for (const auto& entity : snapshot.entities)
+        if (entity.entityType == "file") CHECK_EQ(entity.activeSecs, 0);
+    const auto json = WarpJson::Parse(ContextInferenceTestAccess::Json(snapshot));
+    REQUIRE(json.ok);
+    CHECK(json.value["summary"].asStringArray() == snapshot.summary);
+    CHECK_EQ(json.value["summary_files"].size(), snapshot.summaryFiles.size());
+}
+
+TEST(Context, CombinedSummaryCoversSparseFacetsWithoutInventingEngagement)
+{
+    Fixture f;
+    AddMixedSummaryEvidence(f, false);
+    const auto snapshot = f.Snapshot();
+    CheckCombinedFacetCoverage(snapshot);
+    CHECK_EQ(snapshot.focusSeconds, 0);
+    CHECK_EQ(snapshot.exposureSeconds, 0);
+    CHECK(snapshot.confidence <= .25);
+    for (const auto& line : snapshot.summary)
+    {
+        CHECK(line.find("User is working") == std::string::npos);
+        CHECK(line.find("researching") == std::string::npos);
+        CHECK(line.find("Editing") == std::string::npos);
+    }
+}
+
+TEST(Context, CombinedSummaryUsesSpareCapacityWithoutInventingAnEmptyFacet)
+{
+    Fixture f;
+    for (int i = 0; i < 2; ++i)
+    {
+        FileEventRecord file; file.eventMs = (f.now - 30 - i) * 1000;
+        file.path = L"C:\\WarpQuality\\report-" + std::to_wstring(i) + L".pdf";
+        file.action = L"OPEN"; file.source = L"recent";
+        REQUIRE(f.store.RecordFile(file));
+    }
+    BrowseEventRecord page; page.eventMs = (f.now - 20) * 1000;
+    page.url = L"https://example.invalid/reference"; page.title = L"Reference page";
+    page.browser = L"Microsoft Edge";
+    REQUIRE(f.store.RecordBrowse(page));
+    const auto snapshot = f.Snapshot();
+    REQUIRE(snapshot.summaryFiles.size() == 2);
+    REQUIRE(snapshot.summaryWebsites.size() == 1);
+    CHECK(snapshot.summaryApps.empty());
+    CHECK_EQ(snapshot.summary.size(), size_t(3));
+    for (const auto* facet : {&snapshot.summaryFiles, &snapshot.summaryWebsites})
+        for (const auto& line : *facet)
+            CHECK(std::find(snapshot.summary.begin(), snapshot.summary.end(), line) != snapshot.summary.end());
+}
+
+TEST(Context, CombinedSummaryDoesNotDuplicateNonBrowserUrlsInApps)
+{
+    Fixture f;
+    auto web = f.Focus(600);
+    web.exeName = L"referenceviewer.exe"; web.exePath = L"C:\\WarpQuality\\referenceviewer.exe";
+    web.docDisplay = L"https://example.invalid/handbook"; web.docKey = EntityKey::UrlKey(web.docDisplay);
+    web.docType = "url"; web.windowTitle = L"Architecture handbook";
+    REQUIRE(f.store.RecordFocus(web));
+    LaunchEventRecord app; app.eventMs = (f.now - 30) * 1000;
+    app.exeName = L"notepad.exe"; app.exePath = L"C:\\WarpQuality\\notepad.exe";
+    REQUIRE(f.store.RecordLaunch(app));
+    const auto snapshot = f.Snapshot();
+    REQUIRE(!snapshot.summaryWebsites.empty());
+    CHECK(snapshot.summaryWebsites.front().find("Architecture") != std::string::npos);
+    CHECK(snapshot.summaryFiles.empty());
+    REQUIRE(snapshot.summaryApps.size() == 1);
+    CHECK(snapshot.summaryApps.front().find("Launch observed") != std::string::npos);
+    CHECK(snapshot.summaryApps.front().find("Architecture") == std::string::npos);
+}
+
 TEST(Context, HistoricalIntervalNeverBorrowsCurrentThreadPresenceOrFutureRows)
 {
     Fixture f;
@@ -340,11 +469,13 @@ TEST(Context, AppOnlyEvidenceHasNoSyntheticDwell)
 TEST(Context, PersistedFacetsMatchAfterComposerAndStoreRestart)
 {
     Fixture f;
-    REQUIRE(f.store.RecordFocus(f.Focus(600)));
+    AddMixedSummaryEvidence(f, true);
     f.Flush();
     f.context.RunOnce();
     const auto before = WarpJson::Parse(f.context.GetRecentContexts(10, "files", 86400, false));
     REQUIRE(before.ok && before.value["returned"].asInt64() > 0);
+    const auto allBefore = WarpJson::Parse(f.context.GetRecentContexts(10, "all", 86400, false));
+    REQUIRE(allBefore.ok && allBefore.value["returned"].asInt64() > 0);
     f.store.Close();
     REQUIRE(f.store.Open(f.dir.File(L"quality.db")));
     ContextInference restarted;
@@ -360,6 +491,18 @@ TEST(Context, PersistedFacetsMatchAfterComposerAndStoreRestart)
         if (category != "all") CHECK(!row.has("summary_files"));
         if (category == "files" || category == "documents")
             CHECK_EQ(WarpJson::Serialize(row["summary"]), WarpJson::Serialize(before.value["recent_contexts"][0]["summary"]));
+        if (category == "all")
+        {
+            CHECK_EQ(WarpJson::Serialize(row["summary"]), WarpJson::Serialize(allBefore.value["recent_contexts"][0]["summary"]));
+            for (const char* facet : {"summary_files", "summary_websites", "summary_apps"})
+            {
+                REQUIRE(row[facet].size() > 0);
+                bool represented = false;
+                for (const auto& line : row["summary"].items())
+                    represented = represented || line.asString() == row[facet][0].asString();
+                CHECK(represented);
+            }
+        }
     }
 }
 

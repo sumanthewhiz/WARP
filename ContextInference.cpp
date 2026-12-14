@@ -2857,29 +2857,7 @@ ContextSnapshot ContextInference::ComposeSnapshot(int64_t windowSecs, bool allow
         else snap.taskContext.modelStatus = battery ? "battery_deferred" : "rate_limited";
     }
 
-    if (totalFocusSecs == 0)
-    {
-        for (const auto& a : ranked)
-        {
-            const std::string label = a.actionLabel.empty() ? "Foreground observed" : a.actionLabel;
-            const std::string line = label + " \"" + (a.bestTitle.empty() ? a.friendlyName : a.bestTitle) + "\"";
-            if (snap.summary.size() < 3) snap.summary.push_back(line);
-            auto& facet = a.isBrowser || a.entityType == "url" ? snap.summaryWebsites :
-                (a.entityType != "app" && (a.entityType == "file" || IsFileAppFriendlyName(a.friendlyName)) ? snap.summaryFiles : snap.summaryApps);
-            if (facet.size() < 3) facet.push_back(line);
-        }
-        snap.confidence = ranked.empty() ? 0.0 : (snap.unknownSeconds > 0 ? 0.15 : 0.25);
-        if (ranked.empty())
-        {
-            snap.summary.push_back(snap.partial ? "(no captured evidence; coverage is partial or unknown)" : "(no captured activity in this interval)");
-        }
-        return snap;
-    }
-
-    // ---- Canonical "all" summary: rich deterministic listing (v5.17)
-    // The cluster->theme token output (`allBuild.lines`) is kept as the
-    // LLM topic hint (`themeAll`); the user-facing summary is the
-    // richer, more grounded listing produced by ComposeRichListing.
+    // Keep active-focus descriptions separate from sparse observation labels.
     std::vector<std::string> themeAll = allBuild.lines;
     auto canonicalListing = [&](const std::vector<AppAgg>& bag, const char* category) {
         std::vector<AppAgg> engaged;
@@ -2894,13 +2872,10 @@ ContextSnapshot ContextInference::ComposeSnapshot(int64_t windowSecs, bool allow
         }
         return lines;
     };
-    snap.summary = canonicalListing(ranked, "all");
-
     // -----------------------------------------------------------------
     // Per-category summaries.  Each is an *independent* projection of
     // the same activity window, composed through the same pipeline
     // above.  A consumer picks one of {all, files, websites, apps} via
-    // the dropdown to narrow the surface.
     // the dropdown to narrow the surface.
     //
     // Categorization rules (in priority order, first match wins):
@@ -2932,18 +2907,32 @@ ContextSnapshot ContextInference::ComposeSnapshot(int64_t windowSecs, bool allow
     };
 
     std::vector<AppAgg> rankedFiles;
+    std::vector<AppAgg> rankedWeb;
     std::vector<AppAgg> rankedApps;
-    rankedFiles.reserve(ranked.size());
-    rankedApps.reserve(ranked.size());
+    std::vector<const std::vector<std::string>*> facetOrder;
+    if (totalFocusSecs > 0)
+    {
+        rankedFiles.reserve(ranked.size());
+        rankedApps.reserve(ranked.size());
+    }
     for (const auto& a : ranked)
     {
-        if (a.isBrowser) continue;
-        if (isFileApp(a)) rankedFiles.push_back(a);
-        else              rankedApps.push_back(a);
+        std::vector<AppAgg>* bag = nullptr;
+        std::vector<std::string>* facet = nullptr;
+        if (a.isBrowser || a.entityType == "url")
+        { bag = &rankedWeb; facet = &snap.summaryWebsites; }
+        else if (isFileApp(a))
+        { bag = &rankedFiles; facet = &snap.summaryFiles; }
+        else
+        { bag = &rankedApps; facet = &snap.summaryApps; }
+        if (totalFocusSecs > 0)
+            bag->push_back(a);
+        else if (facet->size() < 3)
+            facet->push_back((a.actionLabel.empty() ? "Foreground observed" : a.actionLabel) +
+                " \"" + (a.bestTitle.empty() ? a.friendlyName : a.bestTitle) + "\"");
+        if (std::find(facetOrder.begin(), facetOrder.end(), facet) == facetOrder.end())
+            facetOrder.push_back(facet);
     }
-
-    std::vector<AppAgg> rankedWeb;
-    for (const auto& a : ranked) if (a.isBrowser || a.entityType=="url") rankedWeb.push_back(a);
 
     // ---- Canonical per-facet summaries: rich deterministic listing --
     // Themes are only a fallback / LLM hint now: compute a facet's theme only when the
@@ -2951,9 +2940,38 @@ ContextSnapshot ContextInference::ComposeSnapshot(int64_t windowSecs, bool allow
     auto facetListing = [&](const std::vector<AppAgg>& bag, const char* cat) -> std::vector<std::string> {
         return canonicalListing(bag,cat);
     };
-    snap.summaryFiles    = facetListing(rankedFiles, "files");
-    snap.summaryWebsites = facetListing(rankedWeb,   "websites");
-    snap.summaryApps     = facetListing(rankedApps,  "apps");
+    if (totalFocusSecs > 0)
+    {
+        snap.summaryFiles    = facetListing(rankedFiles, "files");
+        snap.summaryWebsites = facetListing(rankedWeb,   "websites");
+        snap.summaryApps     = facetListing(rankedApps,  "apps");
+    }
+
+    // Cover every nonempty facet before spending the three-line budget on
+    // additional detail. Facet order follows the original evidence ranking.
+    snap.summary.clear();
+    for (size_t line = 0; line < 3 && snap.summary.size() < 3; ++line)
+    {
+        for (const auto* facet : facetOrder)
+        {
+            if (line >= facet->size()) continue;
+            const auto& text = (*facet)[line];
+            if (std::find(snap.summary.begin(), snap.summary.end(), text) == snap.summary.end())
+                snap.summary.push_back(text);
+            if (snap.summary.size() == 3) break;
+        }
+    }
+
+    if (totalFocusSecs == 0)
+    {
+        snap.confidence = ranked.empty() ? 0.0 : (snap.unknownSeconds > 0 ? 0.15 : 0.25);
+        if (ranked.empty())
+            snap.summary.push_back(snap.partial ? "(no captured evidence; coverage is partial or unknown)" : "(no captured activity in this interval)");
+        return snap;
+    }
+
+    const auto nonemptyFacets = std::count_if(facetOrder.begin(), facetOrder.end(),
+        [](const auto* facet) { return !facet->empty(); });
 
     // ---- LLM refinement (opt-in, gated) -----------------------------
     // The rich deterministic listing is canonical (v5.17 A/B: the 0.6B model matched it at
@@ -2962,6 +2980,7 @@ ContextSnapshot ContextInference::ComposeSnapshot(int64_t windowSecs, bool allow
     //   * a periodic compose (never on a client's request path, INTEL-7),
     //   * on AC power unless LlmAllowedOnBattery, and while the user is at the machine (PERF-1),
     //   * the combined "all" summary only, and only when its inputs changed,
+    //   * one nonempty facet: a freeform rewrite cannot guarantee cross-facet coverage,
     // and its output replaces the listing only when the groundedness gate can actually be
     // evaluated (granite loaded, all three embeddings present) and passes (INTEL-5).
     WarpSettings cfg = Settings::Instance().Get();
@@ -2974,7 +2993,7 @@ ContextSnapshot ContextInference::ComposeSnapshot(int64_t windowSecs, bool allow
     const bool llmLoaded = llm && llm->IsAvailable();
     snap.modelPolish = llmLoaded ? llm->ModelName() : std::string("(not loaded)");
     const bool llmWillRun = llmLoaded && allowLlm && cfg.llmEnabled && userPresent &&
-                            (!onBattery || cfg.llmAllowedOnBattery) && useModel;
+                            (!onBattery || cfg.llmAllowedOnBattery) && useModel && nonemptyFacets == 1;
     if (llmWillRun)
     {
         std::vector<LlmActivityItem> llmItemsAll;

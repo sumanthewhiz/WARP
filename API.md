@@ -1709,6 +1709,22 @@ With `category` `files`, `websites` or `apps`, `summary` holds that facet's summ
 `summary_files` / `summary_websites` / `summary_apps` members are omitted; everything else
 (including `items`, which always reflect the combined view) is unchanged.
 
+For newly composed `category:"all"` snapshots, the three-line budget covers
+every nonempty facet before spending slots on additional detail. The most
+salient facet comes first, followed by the other represented facets; remaining
+slots are filled round-robin and identical lines are deduplicated. This is a
+bounded combined view, not an exhaustive copy of every facet entry.
+
+The rule applies both with active focus and with observation-only evidence.
+An `Opened` file remains an opening observation, and a `Page observed` or
+`Launch observed` record does not become active work merely by entering the
+combined summary. Mixed-facet summaries remain deterministic; the optional
+freeform refiner is limited to single-facet summaries so it cannot erase a
+category. Any generated embedding uses the final combined text.
+Existing persisted snapshots retain their original text and vectors; they are
+not retroactively rewritten. Newly composed and subsequently persisted
+snapshots use the coverage rule, with no change to the JSON field types.
+
 | Field | Type | Description |
 |---|---|---|
 | `timestamp` | integer | When the snapshot was composed (Unix seconds). |
@@ -1716,7 +1732,7 @@ With `category` `files`, `websites` or `apps`, `summary` holds that facet's summ
 | `category` | string | The view the snapshot was rendered for. |
 | `summary` | string[] | 1-3 lines describing what the user is doing -- the combined summary for `all`, otherwise the requested facet's summary. Empty when the window had no usable activity. Render one line per entry. |
 | `summary_files` | string[] | Only for `all`. Apps engaged with a file -- editors and IDEs, Office, note-taking apps, PDF and image viewers, design tools, any window whose title names a file -- plus recently opened files. |
-| `summary_websites` | string[] | Only for `all`. Browser tabs. |
+| `summary_websites` | string[] | Only for `all`. Browser tabs and resolved URL activity, including URLs hosted by nonbrowser applications. |
 | `summary_apps` | string[] | Only for `all`. Everything else: communication, media, terminals, remote desktops, version-control UIs, ... |
 | `activity_count` | integer | Raw signals considered. |
 | `focus_seconds` | integer | Measured interaction-active foreground seconds in the window; zero is never expanded to wall duration. |

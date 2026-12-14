@@ -25,6 +25,12 @@ abstention, access scopes and privacy invalidation. The live Python suite
 exercises the same contract as an independent standard-user client, without
 FindMyFile code or client-side path normalization.
 
+Combined-summary regressions in `WarpTests.Context.cpp` exercise busy focused
+web/app activity alongside explicit file opens, observation-only windows,
+spare-line allocation, nonbrowser URL classification, JSON projection and
+history reload. Every nonempty facet must have a representative in the bounded
+combined summary without inventing active time or turning opens into edits.
+
 ## Quick start
 
 ```powershell

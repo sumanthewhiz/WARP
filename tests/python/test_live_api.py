@@ -82,6 +82,22 @@ def test_malformed_requests_get_structured_errors(pipe_ready):
     assert warp_pipe.call({"op": "NoSuchOp"})["error"]["code"] == "unknown_op"
 
 
+def test_combined_summary_keeps_available_facets(pipe_ready):
+    response = warp_pipe.call({
+        "op": "GetRecentContext", "category": "all",
+        "window_seconds": 1800, "include_vector": False,
+    }, as_standard_user=True)
+    assert "error" not in response, response
+    snapshot = response["recent_context"]
+    assert snapshot["category"] == "all"
+    assert len(snapshot["summary"]) <= 3
+    facets = [snapshot[key] for key in ("summary_files", "summary_websites", "summary_apps")
+              if snapshot[key]]
+    if len(facets) > 1:
+        for facet in facets:
+            assert facet[0] in snapshot["summary"]
+
+
 def test_phase_b_evidence_and_interval_contract(pipe_ready):
     end = int(time.time()) - 1
     bounds = {"start": end - 60, "end": end}

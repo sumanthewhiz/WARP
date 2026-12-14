@@ -33,7 +33,7 @@ class FocusTracker;
 // browsing / app-launch / file activity (default 15 min, user-selectable from
 // 5 min to 30 days).  The literal **summary** text is built from the actual
 // document, tab, and application titles captured in the window, as a vector
-// of 1-3 short phrase lines (one per cluster of activity).
+// of 1-3 lines that cover the nonempty files, websites, and apps facets.
 //
 // When the optional sentence-encoder embedding model is available the
 // composer additionally runs **dynamic semantic clustering** on the per-app
@@ -59,34 +59,25 @@ struct ContextSnapshot
     ContextIntelligence::Frame taskContext;
     bool entitiesTruncated = false;
     std::string   modelRevision, tokenizerRevision;
-    // Multi-line "context summary": 1-3 short lines (one per cluster
-    // of activity) that semantically describe what the user is doing.
+    // Multi-line context summary: cover every nonempty facet before
+    // adding detail, in facet salience order, within a three-line budget.
     // Each entry is a separate phrase; consumers render them as
     // separate lines or join with newlines.  Empty vector means no
     // usable activity in the window.
     //
-    // Source of truth (v5.17): the canonical summary is a RICH
-    // DETERMINISTIC LISTING of the top cleaned title phrases
-    // ("User is working on auth middleware, login handler and session
-    // store in Visual Studio Code"), produced by ComposeRichListing.
-    // The cluster->theme token output is retained internally as the
-    // LLM topic hint.  When the optional Qwen3-0.6B "brain" model is
-    // loaded it may REFINE this listing into nicer prose, but its
-    // output only replaces the listing when it is at least as grounded
-    // in the actual window titles (granite cosine) -- so it can only
-    // help, never regress below the listing.  An A/B harness showed
-    // the listing matches the LLM on semantic fidelity while being
-    // more grounded, closer to a human reference, and ~2x more
-    // specific, at zero inference cost and full determinism.  There
-    // is no separate "polished" field; the canonical summary lives
-    // here.
+    // Canonical lines come from the facet listings: focused title
+    // descriptions use ComposeRichListing; sparse observations keep
+    // their action labels without invented engagement. A single-facet
+    // summary may use the optional, grounded Qwen rewrite. Multi-facet
+    // summaries remain deterministic because embedding similarity
+    // alone does not ensure that a rewrite retains every category.
     std::vector<std::string> summary;
     // Category-specific summaries.  Each is composed independently from a
     // *projection* of the same activity window so a consumer can ask
     // "what files has the user been in?", "what websites?", or "what
     // apps?" without having to mentally separate them out of the
-    // combined summary.  All three use the same dynamic-clustering +
-    // theme-distillation pipeline -- only the input bag of titles differs.
+    // combined summary. All three use the same listing/action-label
+    // rules; only the input bag of observations differs.
     //   * Files     -- ANY app where the user is engaged with a file: not
     //                  just whitelisted document-editor apps but ALSO any
     //                  app whose window title contains a recognized file
@@ -235,7 +226,7 @@ public:
 
     // Wire in (or detach with nullptr) the optional LLM refiner.  Caller retains ownership.
     // The LLM only runs when enabled in Settings (off by default), on AC power unless
-    // LlmAllowedOnBattery, for the combined "all" summary, and only when its inputs changed.
+    // LlmAllowedOnBattery, for a single-facet combined "all" summary, and only when its inputs changed.
     void SetLlmSummarizer(LlmSummarizer* llm);
 
     // Per-entity engagement store (EntityStore).  When connected, in-window ranking gets a
