@@ -11,8 +11,9 @@ const wchar_t* ShutdownEventName();
 std::wstring InstallDir();
 std::wstring InstalledExePath();   // InstallDir() + L"\\" + <current exe file name>
 // 1) If the running exe is not already in InstallDir(): copy the WARP package from the directory that contains the
-//    running exe into InstallDir() (overwrite): the exe, onnxruntime*.dll, NOTICE.md, API.md, "WARP - Readme.txt",
-//    SHA256SUMS.txt and the models\ and licenses\ folders - nothing else, and never through junctions/symlinks.
+//    running exe into InstallDir() (overwrite): the exe, the llama.cpp runtime (llama, mtmd, ggml*, libomp) and C++
+//    runtime DLLs, the shipped documents, SHA256SUMS.txt and the models\ and licenses\ folders - nothing else, and
+//    never through junctions/symlinks. Files only earlier versions shipped (ONNX Runtime, old models) are removed.
 //    InstallDir under Program Files is admin-writable only, which is what we want (an elevated process must not load
 //    code/models from user-writable folders).
 // 2) Register (create or update) the scheduled task:
@@ -30,7 +31,7 @@ Result Install(bool startNow);
 // Signals running instances in THIS session (ShutdownEventName) and waits up to 10 s, deletes the task,
 // and if removeFiles deletes InstallDir() contents (if the running exe is inside InstallDir, schedule deletion via
 // MoveFileExW(..., MOVEFILE_DELAY_UNTIL_REBOOT) for files that cannot be deleted now). If removeData, deletes
-// %LOCALAPPDATA%\WARP (the per-user data directory) recursively.
+// %LOCALAPPDATA%\WARP (the per-user data directory) recursively, and the worker TEMP folders under %LOCALAPPDATA%Low\WARP when empty.
 Result Uninstall(bool removeFiles, bool removeData);
 bool IsTaskInstalled();
 // Runs the registered task now (used by --start). Result.ok=false if not installed.

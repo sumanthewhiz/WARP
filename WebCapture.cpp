@@ -4,6 +4,7 @@
 #include "AddressBarReader.h"
 #include "EventContext.h"
 #include "ForegroundChangeBroker.h"
+#include "Json.h"
 #include "Logger.h"
 #include "Settings.h"
 #include "UrlCanonicalizer.h"
@@ -45,6 +46,7 @@ namespace
     constexpr ULONGLONG kPollForegroundMs   = 2000;    // pause-state polling while a browser is foreground
     constexpr ULONGLONG kPollIdleMs         = 15000;
     constexpr ULONGLONG kSweepMs            = 10000;
+    constexpr ULONGLONG kPageTextRetryMs    = 3000;    // second page-text read after a failed first one
     constexpr UINT      kMsgShutdown        = WM_APP + 0x131;
     constexpr UINT      kMsgReevaluate      = WM_APP + 0x132;
     const wchar_t       kMsgWindowClass[]   = L"WARP_WebCapture_MessageWindow";
@@ -624,6 +626,7 @@ public:
 
     void  SetCallback(Callback cb);
     void  SetEpisodeCallback(EpisodeCallback cb);
+    void  SetPageTextCallback(PageTextCallback cb);
     void  Start();
     void  Stop();
     void  SetPaused(bool paused);
@@ -703,6 +706,9 @@ private:
         int64_t      episodeStartMs = 0, episodeClock = 0;
         int          episodeRevision = 0;
         EventContext pageContext;
+        std::wstring textPage;               // page whose text was read, or whose reads are exhausted
+        std::wstring textRetryPage;          // page whose first read failed (one retry)
+        ULONGLONG    textRetryTick = 0;      // not before this tick
 
         bool IsPrivate() const { return quickPrivate || uiaPrivate == 1; }
     };
@@ -784,6 +790,7 @@ private:
     void Emit(BrowseEventRecord&& rec);
     void CheckpointPageLocked(WindowState& ws, int64_t ms, ULONGLONG tick, bool open, const char* reason);
     void DrainEpisodes();
+    void CapturePageText(AddressBarReader& reader, ULONGLONG tick);
 
     // ---- shared state (m_mtx) ----
     mutable std::mutex                       m_mtx;
@@ -801,6 +808,7 @@ private:
     std::mutex                               m_cbMtx;
     Callback                                 m_callback;
     EpisodeCallback                          m_episodeCallback;
+    PageTextCallback                         m_pageTextCallback;
     std::vector<EpisodeRecord>                m_episodeQueue;
 
     std::atomic<bool>                        m_running{ false };
@@ -1582,6 +1590,7 @@ void WebCapture::Impl::WorkerLoop(AddressBarReader& reader, bool uiaReady)
                 }
             }
             DrainEpisodes();
+            if (foreground) CapturePageText(reader, now);
             if (foreground && !have)
                 EnqueueCapture(foreground, WindowText(foreground), browser, NowUnixMs(), now);
         }
@@ -2067,6 +2076,82 @@ void WebCapture::Impl::MarkUnrecorded(const Request& req, Unrecorded why, int64_
         ++m_stats.excludedDropped;
 }
 
+void WebCapture::Impl::CapturePageText(AddressBarReader& reader, ULONGLONG tick)
+{
+    PageTextCallback cb;
+    {
+        std::lock_guard<std::mutex> lk(m_cbMtx);
+        cb = m_pageTextCallback;
+    }
+    if (!cb || !m_uiaReady.load()) return;
+    const WarpSettings s = Settings::Instance().Get();
+    if (!s.summariesEnabled || !s.summarizeWebPages || IsPausedNow(NowUnixMs())) return;
+    HWND root = nullptr;
+    PageTextInfo info;
+    std::wstring identity;
+    int attempt = 1;
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        auto it = m_windows.find(m_fgRoot);
+        if (it == m_windows.end()) return;
+        WindowState& ws = it->second;
+        if (!ws.hasPage || !ws.pageOpen || ws.IsPrivate() || ws.appExcluded || ws.page.excluded || ws.page.isPrivate ||
+            ws.page.url.empty())
+            return;
+        identity = WarpJson::Utf8ToWide(ws.page.pageInstance) + L"|" + ws.page.url;
+        if (ws.textPage == identity) return;
+        if (ws.clock.At(tick) - ws.pageStartF < static_cast<int64_t>(s.webPageDwellSeconds) * 1000) return;
+        // At most two reads per page. Chromium builds a tab's accessibility tree when a client first asks
+        // for it, so a first read can find it empty or time out; a second read a few seconds later sees the page.
+        if (ws.textRetryPage == identity)
+        {
+            if (tick < ws.textRetryTick) return;
+            ws.textPage = identity;
+            attempt = 2;
+        }
+        else
+        {
+            ws.textRetryPage = identity;
+            ws.textRetryTick = tick + kPageTextRetryMs;
+        }
+        root = it->first;
+        info.url = ws.page.url;
+        info.docId = ws.page.docId;
+        info.title = ws.page.title;
+        info.host = ws.page.host;
+        info.browser = ws.page.browser;
+    }
+    const ULONGLONG started = GetTickCount64();
+    std::wstring text;
+    std::string detail;
+    const AddressBarReader::Status st =
+        reader.ReadPageText(root, static_cast<size_t>((std::max)(2000, s.maxDocumentChars * 2)), &m_cancel, text, info.host, &detail);
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        auto it = m_windows.find(root);
+        // A navigation or a private / paused switch while reading: the text may belong to something else.
+        const bool same = it != m_windows.end() && it->second.hasPage && it->second.page.url == info.url && !it->second.IsPrivate();
+        const bool paused = IsPausedNow(NowUnixMs());
+        if (st != AddressBarReader::Status::Ok || !same || text.size() < 80 || paused)
+        {
+            ++m_stats.pageTextFailures;
+            static const char* const kStatus[] = { "ok", "timeout", "failed", "no window", "unavailable", "cancelled" };
+            const int si = static_cast<int>(st);
+            // The detail is structural (document counts and the steps tried), never page text or URLs.
+            WARP_LOG_INFO("web", "page text not read (attempt %d of 2, %llu ms): %s, %zu characters%s%s [%s]", attempt,
+                          static_cast<unsigned long long>(GetTickCount64() - started), si >= 0 && si < 6 ? kStatus[si] : "?",
+                          text.size(), same ? "" : ", page changed", paused ? ", paused" : "", detail.c_str());
+            return;
+        }
+        it->second.textPage = identity;
+        ++m_stats.pageTexts;
+    }
+    WARP_LOG_DEBUG("web", "page text read (%zu characters, %llu ms) [%s]", text.size(),
+                   static_cast<unsigned long long>(GetTickCount64() - started), detail.c_str());
+    info.text = std::move(text);
+    info.capturedMs = NowUnixMs();
+    cb(std::move(info));
+}
 void WebCapture::Impl::Emit(BrowseEventRecord&& rec)
 {
     Callback cb;
@@ -2271,6 +2356,17 @@ WebCapture::~WebCapture()
 void WebCapture::SetCallback(Callback cb)
 {
     m_impl->SetCallback(std::move(cb));
+}
+
+void WebCapture::Impl::SetPageTextCallback(PageTextCallback cb)
+{
+    std::lock_guard<std::mutex> lk(m_cbMtx);
+    m_pageTextCallback = std::move(cb);
+}
+
+void WebCapture::SetPageTextCallback(PageTextCallback cb)
+{
+    m_impl->SetPageTextCallback(std::move(cb));
 }
 
 void WebCapture::SetEpisodeCallback(EpisodeCallback cb)

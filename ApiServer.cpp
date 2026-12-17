@@ -1,10 +1,8 @@
 #include "framework.h"
 #include "ApiServer.h"
 #include "ActivityStore.h"
-#include "EntityStore.h"
 #include "EntityKey.h"
-#include "HistoryEngine.h"
-#include "ContextInference.h"
+#include "SummaryEngine.h"
 #include "Settings.h"
 #include "Logger.h"
 
@@ -106,14 +104,12 @@ ApiClient ApiClient::InProcess()
 ApiServer::ApiServer()
 {
     m_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    m_legacy.evt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     m_session.evt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 }
 
 ApiServer::~ApiServer()
 {
     Stop();
-    if (m_legacy.evt) CloseHandle(m_legacy.evt);
     if (m_session.evt) CloseHandle(m_session.evt);
     if (m_stopEvent) CloseHandle(m_stopEvent);
     if (m_sd) LocalFree(m_sd);
@@ -121,7 +117,7 @@ ApiServer::~ApiServer()
 
 std::wstring ApiServer::SessionPipeName(DWORD sessionId)
 {
-    return std::wstring(LegacyPipeName()) + L"-" + std::to_wstring(sessionId);
+    return L"\\\\.\\pipe\\WarpFileActivityAPI-" + std::to_wstring(sessionId);
 }
 
 void ApiServer::Configure(const Deps& deps)
@@ -131,10 +127,7 @@ void ApiServer::Configure(const Deps& deps)
     m_startedUtc = NowUtc();
     ProcessIdToSessionId(GetCurrentProcessId(), &m_sessionId);
     m_selfExe = SelfExePath();
-    m_legacy.name = LegacyPipeName();
-    m_legacy.legacy = true;
     m_session.name = SessionPipeName(m_sessionId);
-    m_session.legacy = false;
 }
 
 bool ApiServer::Start(const Deps& deps)
@@ -175,7 +168,7 @@ bool ApiServer::Start(const Deps& deps)
     for (int i = 0; i < kWorkerCount; ++i)
         m_workers.emplace_back(&ApiServer::WorkerLoop, this);
     m_acceptThread = std::thread(&ApiServer::AcceptLoop, this);
-    WARP_LOG_INFO("api", "API v%d listening on %S and %S", kApiVersion, m_session.name.c_str(), m_legacy.name.c_str());
+    WARP_LOG_INFO("api", "API v%d listening on %S", kApiVersion, m_session.name.c_str());
     return true;
 }
 
@@ -235,7 +228,7 @@ bool ApiServer::CreateInstance(Listener& l)
             }
             l.retryAtMs = NowMs() + (first ? 10000 : 1000);
             std::lock_guard<std::mutex> lk(m_statsMtx);
-            (l.legacy ? m_stats.legacyPipeOwned : m_stats.sessionPipeOwned) = l.owned;
+            m_stats.pipeOwned = l.owned;
             return false;
         }
         if (first && !l.owned) WARP_LOG_INFO("api", "serving %S", l.name.c_str());
@@ -243,7 +236,7 @@ bool ApiServer::CreateInstance(Listener& l)
         ++l.live;
         {
             std::lock_guard<std::mutex> lk(m_statsMtx);
-            (l.legacy ? m_stats.legacyPipeOwned : m_stats.sessionPipeOwned) = true;
+            m_stats.pipeOwned = true;
         }
         l.pipe = h;
         l.preConnected = false;
@@ -283,7 +276,7 @@ bool ApiServer::CreateInstance(Listener& l)
 void ApiServer::AcceptLoop()
 {
     SetThreadDescription(GetCurrentThread(), L"WARP api accept");
-    Listener* ls[2] = { &m_session, &m_legacy };
+    Listener* ls[1] = { &m_session };
     for (Listener* l : ls) CreateInstance(*l);
 
     while (m_running.load())
@@ -450,7 +443,7 @@ bool ApiServer::WriteMessage(HANDLE pipe, HANDLE evt, const std::string& data, D
     return ok && n == data.size();
 }
 
-ApiClient ApiServer::IdentifyClient(HANDLE pipe, bool legacy, std::string& rejectCode)
+ApiClient ApiServer::IdentifyClient(HANDLE pipe, std::string& rejectCode)
 {
     ApiClient c;
     rejectCode.clear();
@@ -469,9 +462,7 @@ ApiClient ApiServer::IdentifyClient(HANDLE pipe, bool legacy, std::string& rejec
     }
     WarpSettings s = Settings::Instance().Get();
     std::wstring name = LowerW(FileNameOf(c.exePath));
-    if (legacy && c.sessionId != m_sessionId)
-        rejectCode = "wrong_session";
-    else if (!s.apiAllowedClients.empty() && (name.empty() || !ListContains(s.apiAllowedClients, name)))
+    if (!s.apiAllowedClients.empty() && (name.empty() || !ListContains(s.apiAllowedClients, name)))
         rejectCode = "unauthorized";
     c.activityScope = !s.apiRestrictActivityScope || (!name.empty() && ListContains(s.apiActivityClients, name));
     c.controlScope = !c.exePath.empty() && LowerW(c.exePath) == LowerW(m_selfExe);
@@ -482,7 +473,7 @@ void ApiServer::Serve(HANDLE pipe, Listener* l)
 {
     HANDLE evt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::string reject;
-    ApiClient c = IdentifyClient(pipe, l && l->legacy, reject);
+    ApiClient c = IdentifyClient(pipe, reject);
     if (!reject.empty())
     {
         std::lock_guard<std::mutex> lk(m_statsMtx);
@@ -499,12 +490,7 @@ void ApiServer::Serve(HANDLE pipe, Listener* l)
             break;
         }
         std::string resp;
-        if (reject == "wrong_session")
-            resp = Error("wrong_session", c.sessionId == (DWORD)-1
-                ? std::string("the client's Windows session could not be determined; connect to the per-session pipe "
-                              "\\\\.\\pipe\\WarpFileActivityAPI-<SessionId>")
-                : "this client runs in another Windows session; connect to " + WarpJson::WideToUtf8(SessionPipeName(c.sessionId)));
-        else if (!reject.empty())
+        if (!reject.empty())
             resp = Error("unauthorized", "this client is not in the API allow-list (policy ApiAllowedClients)");
         else
             resp = Handle(req, c);
@@ -531,9 +517,7 @@ void ApiServer::Serve(HANDLE pipe, Listener* l)
 namespace
 {
     const char* const kActivityOps[] = {
-        "GetInferenceDeltas", "GetRecentContext", "GetRecentContexts", "TopEntities", "SearchActivity", "GetChanges",
-        "QueryTimeline", "GetWorkThreads", "GetRelated", "GetCurrentContext",
-        "GetIntervalContext", "GetContextEvidence", "ResolveFileIdentity",
+        "QueryActivity", "GetSubjectSummaries", "SearchActivity", "GetContextSummary", "ListContextSummaries",
         "GetSearchContext", "ScoreCandidates",
     };
     const char* const kControlOps[] = { "Purge", "Pause", "Resume" };
@@ -546,61 +530,83 @@ namespace
 
     int64_t ClampI(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-    // Core entity fields shared by several ops.
-    void WriteEntity(Writer& w, const EntityRecord& r, bool withDisplay)
+    // "kinds": ["document","image","app","web"] -> bit mask (0 = invalid entry present).
+    bool ParseKinds(const Value& v, uint32_t& kinds)
     {
-        w.KV("entity_key", r.entityKey);
-        w.KV("entity_type", r.entityType);
-        if (withDisplay)
+        kinds = SUBJECT_ALL;
+        if (v.isNull()) return true;
+        if (!v.isArray()) return false;
+        if (v.size() == 0) return true;
+        kinds = 0;
+        for (const Value& k : v.items())
         {
-            w.KV("display_name", r.displayName);
-            if (!r.title.empty()) w.KV("title", r.title);
+            const uint32_t bit = k.isString() ? SubjectKindBit(k.asString()) : 0;
+            if (!bit) return false;
+            kinds |= bit;
         }
-        w.KV("last_event_ts", r.lastEventTs);
-        w.KV("last_open_ts", r.lastOpenTs);
-        w.KV("last_edit_ts", r.lastEditTs);
-        w.KV("last_active_ts", r.lastActiveTs);
-        w.KV("open_count_7d", (int64_t)std::llround(r.openCount7d));
-        w.KV("open_count_30d", (int64_t)std::llround(r.openCount30d));
-        w.KV("open_count_total", (int64_t)std::llround(r.openCountTotal));
-        w.KV("edit_count_total", (int64_t)std::llround(r.editCountTotal));
-        w.KV("active_secs_7d", (int64_t)std::llround(r.activeSecs7d));
-        w.KV("active_secs_total", (int64_t)std::llround(r.activeSecsTotal));
-        w.KV("distinct_days", (int64_t)r.distinctDays);
-        w.KV("recency_score", r.recencyScore);
-        w.KV("change_seq", r.changeSeq);
+        return true;
     }
 
-    void WriteScore(Writer& w, const EntityScore& s)
+    // Time window from start/end (UTC seconds) or window_secs. Returns false with a message when invalid.
+    bool ParseWindow(const Value& req, int64_t defaultSecs, int64_t maxSecs, int64_t& startMs, int64_t& endMs, std::string& message)
     {
-        w.KV("score", s.score);
-        w.KV("prior", s.prior);
-        w.KV("short_term", s.shortTerm);
-        w.KV("long_term", s.longTerm);
-        w.Key("reasons").BeginArray();
-        for (const std::string& r : s.reasons) w.String(r);
-        w.EndArray();
-    }
-
-    uint32_t ParseTypes(const Value& v, bool& sessions, bool& threads)
-    {
-        uint32_t t = 0;
-        sessions = threads = false;
-        for (const std::string& s : v.asStringArray())
+        const int64_t now = NowUtc();
+        if (req.has("start") || req.has("end"))
         {
-            if (s == "file") t |= EVENT_TYPE_FILE;
-            else if (s == "app_launch") t |= EVENT_TYPE_APP_LAUNCH;
-            else if (s == "app_focus") t |= EVENT_TYPE_APP_FOCUS;
-            else if (s == "browsing") t |= EVENT_TYPE_BROWSING;
-            else if (s == "sessions") sessions = true;
-            else if (s == "threads") threads = true;
+            if (!req.get("start").isInteger() || (req.has("end") && !req.get("end").isInteger()))
+            {
+                message = "'start' and 'end' must be integer UTC Unix seconds";
+                return false;
+            }
+            const int64_t start = req.get("start").asInt64(0);
+            const int64_t end = req.has("end") ? req.get("end").asInt64(now) : now;
+            if (start < 0 || end <= start || end - start > maxSecs)
+            {
+                message = "use 0 <= start < end with a window of at most " + std::to_string(maxSecs / 86400) + " days";
+                return false;
+            }
+            startMs = start * 1000;
+            endMs = end * 1000 + 999;
+            return true;
         }
-        return t;
+        const Value& wv = req.get("window_secs");
+        if (!wv.isNull() && !wv.isInteger()) { message = "'window_secs' must be an integer"; return false; }
+        const int64_t secs = ClampI(wv.asInt64(defaultSecs), 60, maxSecs);
+        endMs = NowMs();
+        startMs = endMs - secs * 1000;
+        return true;
     }
 
-    std::string NormalizeRaw(const std::string& utf8)
+    void WriteSubject(Writer& w, const SubjectInfo& s)
     {
-        return EntityStore::NormalizeKey(WarpJson::Utf8ToWide(utf8));
+        w.Key("subject").BeginObject().KV("key", s.key).KV("kind", s.kind).KV("display", s.display);
+        if (!s.locator.empty()) w.KV("locator", s.locator);
+        if (!s.host.empty()) w.KV("host", s.host);
+        w.KV("first_seen_ms", s.firstMs).KV("last_seen_ms", s.lastMs).KV("state", s.state);
+        if (!s.stateDetail.empty()) w.KV("state_detail", s.stateDetail);
+        w.EndObject();
+        if (!s.summaryId) { w.KNull("summary"); return; }
+        w.Key("summary").BeginObject().KV("id", s.summaryId).KV("brief", s.brief).KV("detailed", s.detailed)
+         .KV("method", s.method);
+        if (!s.source.empty()) w.KV("source", s.source);
+        if (!s.model.empty()) w.KV("model", s.model);
+        w.KV("truncated_input", s.truncated).KV("generated_ms", s.summaryCreatedMs).EndObject();
+    }
+
+    std::string SearchPrivacyStamp()
+    {
+        std::string values;
+        for (const auto& value : Settings::Instance().Describe())
+            values += WarpJson::WideToUtf8(value.first) + "=" + WarpJson::WideToUtf8(value.second) + "\n";
+        return Evidence::Fingerprint(values);
+    }
+
+    bool AbsoluteSearchPath(const std::string& value)
+    {
+        if (value.empty() || value.size() > 32768 || value.find('\0') != std::string::npos) return false;
+        auto path = WarpJson::Utf8ToWide(value);
+        return (path.size() >= 3 && iswalpha(path[0]) && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/')) ||
+            (path.size() > 2 && path[0] == L'\\' && path[1] == L'\\');
     }
 }
 
@@ -614,16 +620,6 @@ std::string ApiServer::Error(const char* code, const std::string& message, const
     w.EndObject();
     w.EndObject();
     return out;
-}
-
-std::string ApiServer::WithApiVersion(const std::string& json)
-{
-    if (json.size() < 2 || json[0] != '{') return json;
-    std::string head = "{\"api_version\":" + std::to_string(kApiVersion);
-    size_t i = 1;
-    while (i < json.size() && (json[i] == ' ' || json[i] == '\n' || json[i] == '\r' || json[i] == '\t')) ++i;
-    if (i < json.size() && json[i] == '}') return head + "}";
-    return head + "," + json.substr(1);
 }
 
 std::string ApiServer::Handle(const std::string& request, const ApiClient& client)
@@ -658,7 +654,9 @@ std::string ApiServer::Handle(const std::string& request, const ApiClient& clien
 
 std::string ApiServer::Dispatch(const Value& req, const ApiClient& c)
 {
-    const std::string op = req.get("op").asString(std::string());
+    if (!req.get("op").isString() || req.get("op").asString().empty())
+        return Error("invalid_request", "every request needs an 'op' string (see API.md)");
+    const std::string op = req.get("op").asString();
 
     // Health ops answer even when the store is down - that is exactly when they are needed.
     if (op == "Ping")
@@ -672,118 +670,245 @@ std::string ApiServer::Dispatch(const Value& req, const ApiClient& c)
     }
     if (op == "GetStatus") return GetStatus(c);
 
-    if (!m_deps.store || !m_deps.store->IsOpen())
-        return Error("unavailable", "the activity store is not open");
-
-    if (op.empty())
-    {
-        // v1 raw-event query: {"window": "15m"} / {"seconds": N} / {"types": [...]}
-        if (!c.activityScope) return Error("forbidden", "the activity scope is not granted to this client");
-        return RawEvents(req, c);
-    }
     if (In(kControlOps, sizeof(kControlOps) / sizeof(kControlOps[0]), op) && !c.controlScope && !c.inProcess)
         return Error("forbidden", "control operations are only available to WARP itself");
     if (In(kActivityOps, sizeof(kActivityOps) / sizeof(kActivityOps[0]), op) && !c.activityScope)
         return Error("forbidden", "the activity scope is not granted to this client (policy ApiActivityClients)");
+    if (!m_deps.store || !m_deps.store->IsOpen())
+        return Error("unavailable", "the activity store is not open");
 
-    if (op == "QueryInferences")    return QueryInferences(req);
-    if (op == "GetInferenceDeltas") return GetInferenceDeltas(req);
-    if (op == "ScoreEntities")      return ScoreEntities(req, c);
-    if (op == "TopEntities")        return TopEntities(req, c);
-    if (op == "SearchActivity")     return SearchActivity(req);
-    if (op == "GetChanges")         return GetChanges(req, c);
-    if (op == "WaitForChanges")     return WaitForChanges(req);
-    if (op == "QueryTimeline")      return QueryTimeline(req);
-    if (op == "GetWorkThreads")     return GetWorkThreads(req);
-    if (op == "GetRelated")         return GetRelated(req);
-    if (op == "GetCurrentContext")  return GetCurrentContext(req);
-    if (op == "GetSearchContext")   return GetSearchContext(req);
-    if (op == "ScoreCandidates")    return ScoreCandidates(req);
-    if (op == "Purge")              return Purge(req);
-    if (op == "Pause")              return Pause(req, false);
-    if (op == "Resume")             return Pause(req, true);
-    if (op == "ResolveFileIdentity")
-    {
-        if (!req.get("key").isString() || req.get("key").asString().size()>32768)
-            return Error("invalid_request","'key' must be a file path");
-        const auto path=WarpJson::Utf8ToWide(req.get("key").asString());
-        if (!((path.size()>=3 && path[1]==L':' && (path[2]==L'\\' || path[2]==L'/')) ||
-            (path.size()>2 && path[0]==L'\\' && path[1]==L'\\')))
-            return Error("invalid_request","'key' must be an absolute Windows file path");
-        const int64_t at=req.get("at").asInt64(NowUtc());
-        if ((req.has("at") && !req.get("at").isInteger()) || at<=0 || at>NowUtc())
-            return Error("invalid_request","'at' must be a past or current integer UTC Unix second");
-        const auto key=EntityKey::FileKey(WarpJson::Utf8ToWide(req.get("key").asString()));
-        auto aliases=m_deps.store->ResolveFileIdentity(key,at*1000,101);
-        bool more=aliases.size()>100; if (more) aliases.resize(100);
-        std::string out; Writer w(out);
-        w.BeginObject().KV("api_version",kApiVersion).KV("ok",true).KV("key",key).KV("at",at)
-         .KV("found",!aliases.empty()).KV("truncated",more).Key("aliases").BeginArray();
-        for (const auto& a:aliases)
-            w.BeginObject().KV("path_key",a.pathKey).KV("artifact_id",a.artifactId).KV("physical_id",a.physicalId)
-             .KV("valid_from_ms",a.fromMs).KV("valid_to_ms",a.toMs).KV("basis",a.basis).KV("evidence_id",a.evidenceId).EndObject();
-        w.EndArray().EndObject(); return out;
-    }
-    if (op == "GetIntervalContext" || op == "GetContextEvidence")
-    {
-        const int64_t start=req.get("start").asInt64(-1), end=req.get("end").asInt64(-1);
-        const int64_t asOf=req.get("as_of").asInt64(NowUtc());
-        if (!req.get("start").isInteger() || !req.get("end").isInteger() ||
-            (req.has("as_of") && !req.get("as_of").isInteger()) ||
-            start<0 || end<=start || end-start>30LL*86400 || end>asOf || asOf>NowUtc())
-            return Error("invalid_request","Use UTC Unix seconds: 0 <= start < end <= as_of <= now; maximum interval is 30 days.");
-        if (op=="GetIntervalContext")
-        {
-            if (!m_deps.context) return Error("unavailable","context inference is not running");
-            return WithApiVersion(m_deps.context->GetIntervalContext(start,end,asOf,
-                req.get("category").asString("all"),req.get("include_vector").asBool(false)));
-        }
-        const int limit=(int)ClampI(req.get("limit_per_type").asInt64(256),1,2000);
-        auto evidence=m_deps.store->ReadEvidence(start*1000,end*1000,asOf*1000+999,limit);
-        if (!evidence.available) return Error("unavailable","evidence snapshot could not be read");
-        auto json=WarpJson::Parse(ActivityStore::EvidenceJson(evidence,limit));
-        json.value.set("ok",Value::Bool(true));
-        return WithApiVersion(WarpJson::Serialize(json.value));
-    }
-    if (op == "GetRecentContext" || op == "GetRecentContexts")
-    {
-        if (!m_deps.context) return Error("unavailable", "context inference is not running");
-        std::string category = req.get("category").asString(std::string("all"));
-        const Value& wv = req.has("window_seconds") ? req.get("window_seconds") : req.get("window_secs");
-        int64_t winSecs = ClampI(wv.asInt64(0), 0, 30LL * 86400);
-        bool includeVector = req.get("include_vector").asBool(true);
-        if (op == "GetRecentContext")
-            return WithApiVersion(m_deps.context->GetRecentContext(category, winSecs, includeVector));
-        int count = (int)req.get("count").asInt64(10);
-        if (count <= 0) count = 10;
-        if (count > 200) count = 200;
-        return WithApiVersion(m_deps.context->GetRecentContexts(count, category, winSecs, includeVector));
-    }
-    return Error("unknown_op", "unknown op '" + op + "'");
+    if (op == "QueryActivity")         return QueryActivity(req);
+    if (op == "GetSubjectSummaries")   return GetSubjectSummaries(req);
+    if (op == "SearchActivity")        return SearchActivity(req);
+    if (op == "GetContextSummary")     return GetContextSummary(req);
+    if (op == "ListContextSummaries")  return ListContextSummaries(req);
+    if (op == "WaitForChanges")        return WaitForChanges(req);
+    if (op == "GetSearchContext")      return GetSearchContext(req);
+    if (op == "ScoreCandidates")       return ScoreCandidates(req);
+    if (op == "Purge")                 return Purge(req);
+    if (op == "Pause")                 return Pause(req, false);
+    if (op == "Resume")                return Pause(req, true);
+    return Error("unknown_op", "unknown op '" + op + "' (API v3; see API.md)");
 }
 
-namespace
+std::string ApiServer::QueryActivity(const Value& req)
 {
-    std::string SearchPrivacyStamp()
+    int64_t startMs = 0, endMs = 0;
+    std::string message;
+    if (!ParseWindow(req, 3600, 31LL * 86400, startMs, endMs, message)) return Error("invalid_request", message);
+    uint32_t kinds = SUBJECT_ALL;
+    if (!ParseKinds(req.get("kinds"), kinds)) return Error("invalid_request", "'kinds' must list document, image, app and/or web");
+    if (req.has("limit") && !req.get("limit").isInteger()) return Error("invalid_request", "'limit' must be an integer");
+    const int limit = (int)ClampI(req.get("limit").asInt64(100), 1, 500);
+    const bool detailed = req.get("include_detailed").asBool(false);
+    int64_t beforeMs = 0, beforeId = 0;
+    std::string beforeType;
+    if (req.has("cursor"))
     {
-        std::string values;
-        for (const auto& value : Settings::Instance().Describe())
-            values += WarpJson::WideToUtf8(value.first) + "=" + WarpJson::WideToUtf8(value.second) + "\n";
-        return Evidence::Fingerprint(values);
+        // Opaque to clients: "<end_ms>:<type>:<id>" of the last row of the previous page.
+        const std::string cur = req.get("cursor").asString();
+        const size_t a = cur.find(':'), b = a == std::string::npos ? std::string::npos : cur.find(':', a + 1);
+        if (!req.get("cursor").isString() || b == std::string::npos) return Error("invalid_request", "'cursor' is not a cursor returned by QueryActivity");
+        beforeMs = _strtoi64(cur.substr(0, a).c_str(), nullptr, 10);
+        beforeType = cur.substr(a + 1, b - a - 1);
+        beforeId = _strtoi64(cur.substr(b + 1).c_str(), nullptr, 10);
+        if (beforeMs <= 0 || beforeId <= 0 || (beforeType != "file" && beforeType != "launch" && beforeType != "browse" && beforeType != "focus"))
+            return Error("invalid_request", "'cursor' is not a cursor returned by QueryActivity");
     }
+    const auto rows = m_deps.store->QueryActivity(startMs, endMs, kinds, limit + 1, beforeMs, beforeType, beforeId);
+    const bool more = (int)rows.size() > limit;
+    std::string out;
+    Writer w(out);
+    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("start_ms", startMs).KV("end_ms", endMs)
+     .Key("activities").BeginArray();
+    for (size_t i = 0; i < rows.size() && (int)i < limit; ++i)
+    {
+        const ActivityItem& a = rows[i];
+        w.BeginObject().KV("type", a.type).KV("id", a.id).KV("start_ms", a.startMs).KV("end_ms", a.endMs).KV("action", a.action);
+        if (!a.app.empty()) w.KV("app", a.app);
+        if (!a.title.empty()) w.KV("title", a.title);
+        if (!a.path.empty()) w.KV("path", a.path);
+        if (a.activeSecs >= 0) w.KV("active_secs", (int64_t)a.activeSecs);
+        w.Key("subject").BeginObject().KV("key", a.subjectKey).KV("kind", a.subjectKind).KV("display", a.subjectDisplay)
+         .KV("state", a.subjectState);
+        if (!a.subjectLocator.empty()) w.KV("locator", a.subjectLocator);
+        w.EndObject();
+        if (!a.summaryId) w.KNull("summary");
+        else
+        {
+            w.Key("summary").BeginObject().KV("id", a.summaryId).KV("brief", a.brief);
+            if (detailed) w.KV("detailed", a.detailed);
+            w.KV("method", a.method).EndObject();
+        }
+        w.EndObject();
+    }
+    w.EndArray();
+    if (more)
+    {
+        const ActivityItem& last = rows[(size_t)limit - 1];
+        w.KV("next_cursor", std::to_string(last.endMs) + ":" + last.type + ":" + std::to_string(last.id));
+    }
+    else w.KNull("next_cursor");
+    w.EndObject();
+    return out;
+}
 
-    bool AbsoluteSearchPath(const std::string& value)
+std::string ApiServer::GetSubjectSummaries(const Value& req)
+{
+    const Value& keys = req.get("keys");
+    if (!keys.isArray() || keys.size() == 0 || keys.size() > 256)
+        return Error("invalid_request", "'keys' must be an array of 1..256 paths, URLs, app ids or subject keys");
+    std::vector<std::string> inputs, normalized;
+    for (const Value& k : keys.items())
     {
-        if (value.empty() || value.size() > 32768 || value.find('\0') != std::string::npos) return false;
-        auto path = WarpJson::Utf8ToWide(value);
-        return (path.size() >= 3 && iswalpha(path[0]) && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/')) ||
-            (path.size() > 2 && path[0] == L'\\' && path[1] == L'\\');
+        if (!k.isString() || k.asString().empty() || k.asString().size() > 32768)
+            return Error("invalid_request", "every entry of 'keys' must be a non-empty string");
+        inputs.push_back(k.asString());
+        normalized.push_back(EntityKey::NormalizeKey(WarpJson::Utf8ToWide(k.asString())));
     }
+    const auto found = m_deps.store->GetSubjects(normalized);
+    std::map<std::string, const SubjectInfo*> byKey;
+    for (const SubjectInfo& s : found) byKey[s.key] = &s;
+    std::string out;
+    Writer w(out);
+    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).Key("results").BeginArray();
+    for (size_t i = 0; i < inputs.size(); ++i)
+    {
+        w.BeginObject().KV("input", inputs[i]).KV("key", normalized[i]);
+        auto it = byKey.find(normalized[i]);
+        w.KV("found", it != byKey.end());
+        if (it != byKey.end()) WriteSubject(w, *it->second);
+        w.EndObject();
+    }
+    w.EndArray().EndObject();
+    return out;
+}
+
+std::string ApiServer::SearchActivity(const Value& req)
+{
+    if (!req.get("query").isString() || req.get("query").asString().empty() || req.get("query").asString().size() > 1024)
+        return Error("invalid_request", "'query' must be a non-empty string of at most 1024 UTF-8 bytes");
+    uint32_t kinds = SUBJECT_ALL;
+    if (!ParseKinds(req.get("kinds"), kinds)) return Error("invalid_request", "'kinds' must list document, image, app and/or web");
+    const int limit = (int)ClampI(req.get("limit").asInt64(20), 1, 100);
+    const auto hits = m_deps.store->SearchSubjects(req.get("query").asString(), kinds, limit);
+    std::string out;
+    Writer w(out);
+    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).Key("results").BeginArray();
+    for (const SubjectInfo& s : hits)
+    {
+        w.BeginObject();
+        WriteSubject(w, s);
+        w.EndObject();
+    }
+    w.EndArray().EndObject();
+    return out;
+}
+
+std::string ApiServer::GetContextSummary(const Value& req)
+{
+    if (!m_deps.engine) return Error("unavailable", "the summary engine is not running");
+    int64_t startMs = 0, endMs = 0;
+    std::string message;
+    if (!ParseWindow(req, 3600, 31LL * 86400, startMs, endMs, message)) return Error("invalid_request", message);
+    uint32_t kinds = SUBJECT_ALL;
+    if (!ParseKinds(req.get("kinds"), kinds)) return Error("invalid_request", "'kinds' must list document, image, app and/or web");
+    if (req.has("wait_ms") && !req.get("wait_ms").isInteger()) return Error("invalid_request", "'wait_ms' must be an integer");
+    SummaryEngine::ContextRequest r;
+    r.startMs = startMs;
+    r.endMs = endMs;
+    r.kinds = kinds;
+    r.waitMs = (DWORD)ClampI(req.get("wait_ms").asInt64(0), 0, 120000);
+    r.refresh = req.get("refresh").asBool(false);
+    const SummaryEngine::ContextResult res = m_deps.engine->GetContext(r);
+    const bool includeItems = req.get("include_items").asBool(true);
+    std::string out;
+    Writer w(out);
+    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).Key("context").BeginObject()
+     .KV("status", res.status).KV("cached", res.cached).KV("start_ms", res.startMs).KV("end_ms", res.endMs)
+     .KV("scope", res.scope).KV("brief", res.brief).KV("detailed", res.detailed).KV("method", res.method);
+    if (!res.model.empty()) w.KV("model", res.model);
+    if (res.id) w.KV("id", res.id).KV("generated_ms", res.generatedMs);
+    if (!res.signature.empty()) w.KV("signature", res.signature);
+    w.KV("item_count", (int64_t)res.items.size()).KV("pending_items", (int64_t)res.pendingItems);
+    if (includeItems)
+    {
+        w.Key("items").BeginArray();
+        for (const WindowSubject& i : res.items)
+        {
+            w.BeginObject().KV("key", i.subject.key).KV("kind", i.subject.kind).KV("display", i.subject.display)
+             .KV("active_secs", (int64_t)i.activeSecs).KV("opens", (int64_t)i.opens).KV("edits", (int64_t)i.edits)
+             .KV("visits", (int64_t)i.visits).KV("launches", (int64_t)i.launches).KV("last_ms", i.lastMs);
+            if (!i.app.empty()) w.KV("app", i.app);
+            w.KV("summary_status", i.subject.summaryId ? "ready" : "pending");
+            if (i.subject.summaryId) w.KV("brief", i.subject.brief);
+            w.EndObject();
+        }
+        w.EndArray();
+    }
+    w.EndObject().EndObject();
+    return out;
+}
+
+std::string ApiServer::ListContextSummaries(const Value& req)
+{
+    int64_t startMs = 0, endMs = 0;
+    std::string message;
+    if (!ParseWindow(req, 86400, 400LL * 86400, startMs, endMs, message)) return Error("invalid_request", message);
+    const std::string kind = req.get("kind").asString(std::string());
+    if (req.has("kind") && kind != "hourly" && kind != "window") return Error("invalid_request", "'kind' must be hourly or window");
+    const int limit = (int)ClampI(req.get("limit").asInt64(48), 1, 500);
+    const auto rows = m_deps.store->ListContextSummaries(startMs, endMs, kind, limit);
+    std::string out;
+    Writer w(out);
+    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).Key("summaries").BeginArray();
+    for (const ContextSummaryRow& r : rows)
+    {
+        w.BeginObject().KV("id", r.id).KV("kind", r.kind).KV("scope", r.scope).KV("start_ms", r.startMs).KV("end_ms", r.endMs)
+         .KV("brief", r.brief).KV("detailed", r.detailed).KV("method", r.method);
+        if (!r.model.empty()) w.KV("model", r.model);
+        w.KV("item_count", (int64_t)r.itemCount).KV("generated_ms", r.createdMs);
+        WarpJson::ParseResult items = WarpJson::Parse(r.itemsJson);
+        if (items.ok) w.Key("items").Value(items.value);
+        w.EndObject();
+    }
+    w.EndArray().EndObject();
+    return out;
+}
+
+std::string ApiServer::WaitForChanges(const Value& req)
+{
+    const Value& sv = req.has("since") ? req.get("since") : req.get("since_seq");
+    int64_t since = (std::max)((int64_t)0, sv.asInt64(0));
+    DWORD timeout = (DWORD)ClampI(req.get("timeout_ms").asInt64(20000), 0, 25000);
+    bool changed = false;
+    bool throttled = false;
+    if (++m_longPolls > kMaxLongPolls) throttled = true;
+    else
+    {
+        // Wait in slices so Stop() never has to wait for a parked long-poll.
+        const ULONGLONG deadline = GetTickCount64() + timeout;
+        for (;;)
+        {
+            const ULONGLONG tick = GetTickCount64();
+            const DWORD slice = tick >= deadline ? 0 : (DWORD)(std::min<ULONGLONG>)(deadline - tick, 250);
+            changed = m_deps.store->WaitForChange(since, slice);
+            if (changed || slice == 0 || !m_deps.store->IsOpen() || WaitForSingleObject(m_stopEvent, 0) == WAIT_OBJECT_0)
+                break;
+        }
+    }
+    --m_longPolls;
+    std::string out;
+    Writer w(out);
+    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("changed", changed || m_deps.store->CurrentChangeSeq() > since)
+     .KV("current", m_deps.store->CurrentChangeSeq()).KV("reset_seq", m_deps.store->ResetSeq());
+    if (throttled) w.KV("retry_after_ms", (int64_t)1000);
+    w.EndObject();
+    return out;
 }
 
 std::string ApiServer::GetSearchContext(const Value& req)
 {
-    if (!m_deps.context) return Error("unavailable", "context inference is not running");
     const int64_t now = NowUtc();
     const auto mode = req.get("mode").asString("current");
     if ((req.has("mode") && !req.get("mode").isString()) || (mode != "current" && mode != "interval"))
@@ -799,7 +924,9 @@ std::string ApiServer::GetSearchContext(const Value& req)
         return Error("invalid_request", "Use current, or an interval with 0 <= start < end <= as_of <= now (maximum 30 days).");
     const auto epoch = m_deps.store->EvidenceEpoch();
     const auto privacy = SearchPrivacyStamp();
-    auto frame = m_deps.context->GetSearchFrame(start, end, asOf, historical);
+    const auto evidence = m_deps.store->ReadEvidence(start * 1000, end * 1000, asOf * 1000 + 999, historical ? 20000 : 2048, true);
+    const std::string presence = (!historical && m_deps.presence) ? m_deps.presence() : std::string();
+    auto frame = ContextIntelligence::BuildSearch(evidence, historical, presence);
     if (!frame.available) return Error("unavailable", "the evidence snapshot could not be read");
     if (epoch != m_deps.store->EvidenceEpoch() || privacy != SearchPrivacyStamp())
         return Error("context_invalidated", "privacy or retained evidence changed; start a new search");
@@ -808,8 +935,7 @@ std::string ApiServer::GetSearchContext(const Value& req)
     {
         std::lock_guard<std::mutex> lock(m_searchMtx);
         for (auto it = m_searchFrames.begin(); it != m_searchFrames.end();)
-            it = it->second.expiresMs < NowMs() || it->second.epoch != epoch ?
-                m_searchFrames.erase(it) : std::next(it);
+            it = it->second.expiresMs < NowMs() || it->second.epoch != epoch ? m_searchFrames.erase(it) : std::next(it);
         if (m_searchFrames.size() >= 32)
         {
             const auto oldest = std::min_element(m_searchFrames.begin(), m_searchFrames.end(),
@@ -818,11 +944,12 @@ std::string ApiServer::GetSearchContext(const Value& req)
         }
         m_searchFrames.emplace(id, FrozenSearch{ frame, epoch, expires, privacy });
     }
-    std::string out; Writer w(out);
-    w.BeginObject().KV("api_version", kApiVersion).KV("ok", true).KV("context_ref", id)
-        .KV("expires_ms", expires).KV("model_on_request_path", false)
-        .Key("capabilities").BeginObject().KV("candidate_ids", true).EndObject()
-        .Key("context").Raw(ContextIntelligence::Json(frame)).EndObject();
+    std::string out;
+    Writer w(out);
+    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("context_ref", id)
+     .KV("expires_ms", expires).KV("model_on_request_path", false)
+     .Key("capabilities").BeginObject().KV("candidate_ids", true).EndObject()
+     .Key("context").Raw(ContextIntelligence::Json(frame)).EndObject();
     return out;
 }
 
@@ -904,560 +1031,22 @@ std::string ApiServer::ScoreCandidates(const Value& req)
     if (frozen.expiresMs < NowMs()) return Error("context_expired", "The frozen context expired; keep baseline results.");
     if (frozen.epoch != m_deps.store->EvidenceEpoch() || frozen.privacy != SearchPrivacyStamp())
     {
-        std::lock_guard<std::mutex> lock(m_searchMtx); m_searchFrames.clear();
+        std::lock_guard<std::mutex> lock(m_searchMtx);
+        m_searchFrames.clear();
         return Error("context_invalidated", "Privacy or retention changed; discard derived features.");
     }
     const auto features = ContextIntelligence::Score(frozen.frame, req.get("query").asString(), intent, candidates, NowMs());
     if (frozen.epoch != m_deps.store->EvidenceEpoch() || frozen.privacy != SearchPrivacyStamp())
         return Error("context_invalidated", "Privacy or retention changed while scoring.");
-    std::string out; Writer w(out);
-    w.BeginObject().KV("api_version", kApiVersion).KV("ok", true)
-        .KV("context_ref", req.get("context_ref").asString()).KV("rule_version", "phase-c-rank-1")
-        .KV("input_watermark", frozen.frame.watermark).KV("expires_ms", frozen.expiresMs)
-        .KV("partial", frozen.frame.partial).KV("max_score_delta", 8).KV("exact_matches_first", true)
-        .KV("query_and_candidates_persisted", false).Key("candidates").BeginArray();
+    std::string out;
+    Writer w(out);
+    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true)
+     .KV("context_ref", req.get("context_ref").asString()).KV("rule_version", "phase-c-rank-1")
+     .KV("input_watermark", frozen.frame.watermark).KV("expires_ms", frozen.expiresMs)
+     .KV("partial", frozen.frame.partial).KV("max_score_delta", 8).KV("exact_matches_first", true)
+     .KV("query_and_candidates_persisted", false).Key("candidates").BeginArray();
     for (const auto& feature : features) ContextIntelligence::Write(w, feature);
     w.EndArray().EndObject();
-    return out;
-}
-
-std::string ApiServer::RawEvents(const Value& req, const ApiClient&)
-{
-    bool sessions = false, threads = false;
-    uint32_t types = ParseTypes(req.get("types"), sessions, threads);
-    if (types == 0) types = EVENT_TYPE_ALL;
-
-    int64_t secs = 3600;
-    std::string win = req.get("window").asString(std::string());
-    if (!win.empty())
-    {
-        static const std::pair<const char*, int64_t> kWins[] = {
-            { "15m", 900 }, { "30m", 1800 }, { "1h", 3600 }, { "2h", 7200 }, { "6h", 21600 },
-            { "24h", 86400 }, { "7d", 604800 }, { "15d", 1296000 }, { "30d", 2592000 },
-        };
-        bool known = false;
-        for (const auto& kv : kWins) if (win == kv.first) { secs = kv.second; known = true; }
-        if (!known) return Error("invalid_request", "unknown window '" + win + "' (use 15m,30m,1h,2h,6h,24h,7d,15d,30d)");
-    }
-    else if (req.has("seconds"))
-    {
-        int64_t v = req.get("seconds").asInt64(0);
-        if (v <= 0) return Error("invalid_request", "'seconds' must be a positive integer");
-        secs = (std::min)(v, (int64_t)400 * 86400);
-    }
-    const int limit = (int)ClampI(req.get("limit").asInt64(5000), 1, 50000);
-    const double minConf = req.get("min_confidence").asDouble(0.0);
-    // Paging: "before_id" echoes "next_before_id" - one id (applies to every requested type) or an
-    // object keyed by type, e.g. {"file": 123, "browsing": 456}.
-    const Value& bid = req.get("before_id");
-    auto beforeFor = [&bid](const char* type) -> int64_t { return bid.isObject() ? bid.get(type).asInt64(0) : bid.asInt64(0); };
-    const int64_t now = NowUtc();
-    const int64_t start = now - secs, end = now + 60;
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("window_start", start).KV("window_end", now);
-    ActivityStore* st = m_deps.store;
-    if (types & EVENT_TYPE_FILE)
-    {
-        auto rows = st->QueryFiles(start, end, limit + 1, beforeFor("file"), minConf);
-        bool trunc = (int)rows.size() > limit;
-        if (trunc) rows.resize((size_t)limit);
-        w.Key("file_activities").BeginObject().KV("count", (int64_t)rows.size()).KV("truncated", trunc).Key("events").BeginArray();
-        for (const FileActivity& a : rows)
-        {
-            w.BeginObject().KV("id", a.id).KV("timestamp", a.timestampUtc).KV("action", a.action).KV("path", a.path);
-            if (!a.oldPath.empty()) w.KV("old_path", a.oldPath);
-            w.KV("source", a.source).KV("confidence", a.confidence).KV("entity_key", a.entityKey)
-             .KV("event_ms",a.eventMs).KV("origin_url",a.originUrl).Key("provenance").Raw(Evidence::Json(a.evidence)).EndObject();
-        }
-        w.EndArray();
-        if (trunc) w.KV("next_before_id", rows.back().id);
-        w.EndObject();
-    }
-    if (types & EVENT_TYPE_APP_LAUNCH)
-    {
-        auto rows = st->QueryLaunches(start, end, limit + 1, beforeFor("app_launch"), minConf);
-        bool trunc = (int)rows.size() > limit;
-        if (trunc) rows.resize((size_t)limit);
-        w.Key("app_launch_activities").BeginObject().KV("count", (int64_t)rows.size()).KV("truncated", trunc).Key("events").BeginArray();
-        for (const AppLaunchActivity& a : rows)
-        {
-            w.BeginObject().KV("id", a.id).KV("timestamp", a.timestampUtc).KV("exe_name", a.exeName).KV("exe_path", a.exePath)
-             .KV("pid", (int64_t)a.pid).KV("confidence", a.confidence);
-            if (!a.creatorExe.empty()) w.KV("creator_exe", a.creatorExe);
-            if (!a.aumid.empty()) w.KV("aumid", a.aumid);
-            w.KV("event_ms",a.eventMs).Key("provenance").Raw(Evidence::Json(a.evidence));
-            w.EndObject();
-        }
-        w.EndArray();
-        if (trunc) w.KV("next_before_id", rows.back().id);
-        w.EndObject();
-    }
-    if (types & EVENT_TYPE_BROWSING)
-    {
-        auto rows = st->QueryBrowsing(start, end, limit + 1, beforeFor("browsing"), minConf);
-        bool trunc = (int)rows.size() > limit;
-        if (trunc) rows.resize((size_t)limit);
-        w.Key("browsing_activities").BeginObject().KV("count", (int64_t)rows.size()).KV("truncated", trunc).Key("events").BeginArray();
-        for (const BrowsingActivity& b : rows)
-        {
-            w.BeginObject().KV("id", b.id).KV("timestamp", b.timestampUtc).KV("browser", b.browser).KV("title", b.title);
-            if (!b.url.empty()) w.KV("url", b.url);
-            if (!b.host.empty()) w.KV("host", b.host);
-            w.KV("confidence", b.confidence).KV("entity_key", b.entityKey).KV("event_ms",b.eventMs)
-             .KV("previous_page_dwell_secs",b.dwellSecs).KV("window_id",b.windowId)
-             .Key("provenance").Raw(Evidence::Json(b.evidence)).EndObject();
-        }
-        w.EndArray();
-        if (trunc) w.KV("next_before_id", rows.back().id);
-        w.EndObject();
-    }
-    if (types & EVENT_TYPE_APP_FOCUS)
-    {
-        auto rows = st->QueryFocus(start, end, limit + 1, beforeFor("app_focus"), minConf);
-        bool trunc = (int)rows.size() > limit;
-        if (trunc) rows.resize((size_t)limit);
-        w.Key("app_focus_activities").BeginObject().KV("count", (int64_t)rows.size()).KV("truncated", trunc).Key("events").BeginArray();
-        for (const AppFocusActivity& f : rows)
-        {
-            w.BeginObject().KV("id", f.id).KV("timestamp", f.timestampUtc).KV("exe_name", f.exeName).KV("exe_path", f.exePath)
-             .KV("window_title", f.windowTitle).KV("duration_secs", (int64_t)f.durationSecs)
-             .KV("start_ts", f.startTs).KV("end_ts", f.endTs).KV("aumid", f.aumid)
-             .KV("attention_status", f.attentionStatus).KV("unknown_attention_secs", f.unknownSecs).KV("doc_resolution", f.docResolution);
-            w.Key("active_secs"); if (f.activeSecs < 0) w.Null(); else w.Int(f.activeSecs);
-            w.Key("passive_secs"); if (f.passiveSecs < 0) w.Null(); else w.Int(f.passiveSecs);
-            w.Key("idle_secs"); if (f.idleSecs < 0) w.Null(); else w.Int(f.idleSecs);
-            if (!f.docKey.empty()) w.KV("doc_key", f.docKey).KV("doc_display", f.docDisplay).KV("doc_type", f.docType);
-            w.KV("confidence", f.confidence).KV("start_ms",f.startMs).KV("end_ms",f.endMs)
-             .Key("provenance").Raw(Evidence::Json(f.evidence)).EndObject();
-        }
-        w.EndArray();
-        if (trunc) w.KV("next_before_id", rows.back().id);
-        w.EndObject();
-    }
-    w.EndObject();
-    return out;
-}
-
-std::string ApiServer::QueryInferences(const Value& req)
-{
-    const auto& identityVersion = req.get("identity_version");
-    if (!identityVersion.isNull() && (!identityVersion.isInteger() ||
-        (identityVersion.asInt64() != 1 && identityVersion.asInt64() != 2)))
-        return Error("invalid_request", "'identity_version' must be 1 (legacy keys) or 2 (case-safe keys)");
-    if (!m_deps.entities) return Error("unavailable", "entity store is not running");
-    const Value& paths = req.has("paths") ? req.get("paths") : req.get("keys");
-    if (!paths.isArray()) return Error("invalid_request", "'paths' must be an array of strings");
-    if (paths.size() > 5000) return Error("too_many_keys", "at most 5000 keys per request");
-    std::vector<std::string> fields = req.get("fields").asStringArray();
-    auto has = [&](const char* f) { return fields.empty() || std::find(fields.begin(), fields.end(), f) != fields.end(); };
-
-    std::vector<std::string> raw, keys;
-    for (const Value& v : paths.items())
-    {
-        if (!v.isString()) continue;
-        raw.push_back(v.asString());
-        keys.push_back(identityVersion.asInt64(2) == 1
-            ? EntityKey::Key(WarpJson::Utf8ToWide(v.asString())) : NormalizeRaw(v.asString()));
-    }
-    const int64_t now = NowUtc();
-    std::vector<EntityScore> scores = m_deps.entities->Score(keys, "blend", now, false, identityVersion.asInt64(2) == 1);
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("now", now).Key("results").BeginObject();
-    for (size_t i = 0; i < raw.size(); ++i)
-    {
-        w.Key(raw[i]).BeginObject();
-        const EntityScore& s = scores[i];
-        if (s.found)
-        {
-            const EntityRecord& r = s.rec;
-            if (has("entity_type"))      w.KV("entity_type", r.entityType);
-            if (has("last_event_ts"))    w.KV("last_event_ts", r.lastEventTs);
-            if (has("last_open_ts"))     w.KV("last_open_ts", r.lastOpenTs);
-            if (has("last_edit_ts"))     w.KV("last_edit_ts", r.lastEditTs);
-            if (has("open_count_7d"))    w.KV("open_count_7d", (int64_t)std::llround(r.openCount7d));
-            if (has("open_count_30d"))   w.KV("open_count_30d", (int64_t)std::llround(r.openCount30d));
-            if (has("open_count_total")) w.KV("open_count_total", (int64_t)std::llround(r.openCountTotal));
-            if (has("recency_score"))    w.KV("recency_score", r.recencyScore);
-            if (has("version"))          w.KV("version", r.changeSeq);
-            if (has("updated_at"))       w.KV("updated_at", r.updatedAt);
-            if (has("entity_key"))       w.KV("entity_key", r.entityKey);
-            if (has("score"))            w.KV("score", s.score);
-            if (has("last_active_ts"))   w.KV("last_active_ts", r.lastActiveTs);
-            if (has("active_secs_7d"))   w.KV("active_secs_7d", (int64_t)std::llround(r.activeSecs7d));
-        }
-        w.EndObject();
-    }
-    w.EndObject().EndObject();
-    return out;
-}
-
-std::string ApiServer::GetInferenceDeltas(const Value& req)
-{
-    if (!m_deps.entities) return Error("unavailable", "entity store is not running");
-    int64_t since = (std::max)((int64_t)0, req.get("since_version").asInt64(0));
-    int limit = (int)ClampI(req.get("limit").asInt64(5000), 1, 5000);
-    EntityChanges ch = m_deps.entities->GetChanges(since, limit, true);
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("now", NowUtc()).Key("deltas").BeginArray();
-    for (const EntityRecord& r : ch.upserts)
-    {
-        w.BeginObject().KV("entity_key", r.entityKey).KV("entity_type", r.entityType)
-         .KV("last_event_ts", r.lastEventTs).KV("last_open_ts", r.lastOpenTs).KV("last_edit_ts", r.lastEditTs)
-         .KV("open_count_7d", (int64_t)std::llround(r.openCount7d)).KV("open_count_30d", (int64_t)std::llround(r.openCount30d))
-         .KV("open_count_total", (int64_t)std::llround(r.openCountTotal)).KV("recency_score", r.recencyScore)
-         .KV("version", r.changeSeq).KV("updated_at", r.updatedAt).EndObject();
-    }
-    w.EndArray().Key("deleted").BeginArray();
-    for (const EntityTombstone& t : ch.deletes)
-        w.BeginObject().KV("entity_key", t.entityKey).KV("entity_type", t.entityType).KV("version", t.changeSeq).KV("reason", t.reason).EndObject();
-    w.EndArray().KV("next_version", ch.nextSeq).KV("current_version", ch.currentSeq).KV("more", ch.more).KV("reset", ch.reset).EndObject();
-    return out;
-}
-
-std::string ApiServer::ScoreEntities(const Value& req, const ApiClient& c)
-{
-    const auto& identityVersion = req.get("identity_version");
-    if (!identityVersion.isNull() && (!identityVersion.isInteger() ||
-        (identityVersion.asInt64() != 1 && identityVersion.asInt64() != 2)))
-        return Error("invalid_request", "'identity_version' must be 1 (legacy keys) or 2 (case-safe keys)");
-    if (!m_deps.entities) return Error("unavailable", "entity store is not running");
-    const Value& keysV = req.has("keys") ? req.get("keys") : req.get("paths");
-    if (!keysV.isArray()) return Error("invalid_request", "'keys' must be an array of strings");
-    if (keysV.size() > 5000) return Error("too_many_keys", "at most 5000 keys per request");
-    std::string horizon = req.get("horizon").asString(std::string("blend"));
-    if (horizon != "short" && horizon != "long" && horizon != "blend")
-        return Error("invalid_request", "'horizon' must be short, long or blend");
-    bool withReasons = req.get("reasons").asBool(true);
-    bool withContext = req.get("context").asString(std::string()) == "current" && m_deps.history;
-
-    std::vector<std::string> raw, keys;
-    for (const Value& v : keysV.items())
-    {
-        raw.push_back(v.isString() ? v.asString() : std::string());
-        keys.push_back(v.isString() ? (identityVersion.asInt64(2) == 1
-            ? EntityKey::Key(WarpJson::Utf8ToWide(v.asString())) : NormalizeRaw(v.asString())) : std::string());
-    }
-    const int64_t now = NowUtc();
-    std::vector<EntityScore> scores = m_deps.entities->Score(keys, horizon, now, withReasons, identityVersion.asInt64(2) == 1);
-    for (size_t i = 0; i < scores.size(); ++i) if (scores[i].found) keys[i] = scores[i].rec.entityKey;
-    std::vector<double> boost;
-    if (withContext) boost = m_deps.history->ContextBoost(keys, now);
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("now", now).KV("horizon", horizon);
-    if (withContext) w.KV("current_thread", m_deps.history->CurrentThreadId());
-    w.Key("results").BeginArray();
-    for (size_t i = 0; i < raw.size(); ++i)
-    {
-        const EntityScore& s = scores[i];
-        w.BeginObject().KV("key", raw[i]).KV("entity_key", keys[i]).KV("found", s.found);
-        if (s.found)
-        {
-            WriteEntity(w, s.rec, c.activityScope);
-            WriteScore(w, s);
-        }
-        if (withContext) w.KV("context_boost", boost[i]);
-        w.EndObject();
-    }
-    w.EndArray().EndObject();
-    return out;
-}
-
-std::string ApiServer::TopEntities(const Value& req, const ApiClient&)
-{
-    if (!m_deps.entities) return Error("unavailable", "entity store is not running");
-    std::string type = req.get("type").asString(std::string());
-    if (!type.empty() && type != "file" && type != "app" && type != "url")
-        return Error("invalid_request", "'type' must be file, app, url or omitted");
-    int limit = (int)ClampI(req.get("limit").asInt64(50), 1, 1000);
-    std::string horizon = req.get("horizon").asString(std::string("blend"));
-    if (horizon != "short" && horizon != "long" && horizon != "blend")
-        return Error("invalid_request", "'horizon' must be short, long or blend");
-    const int64_t now = NowUtc();
-    std::vector<EntityScore> top = m_deps.entities->Top(type, limit, horizon, now, true);
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("now", now).KV("horizon", horizon).Key("results").BeginArray();
-    for (const EntityScore& s : top)
-    {
-        w.BeginObject();
-        WriteEntity(w, s.rec, true);
-        WriteScore(w, s);
-        w.EndObject();
-    }
-    w.EndArray().EndObject();
-    return out;
-}
-
-std::string ApiServer::SearchActivity(const Value& req)
-{
-    if (!m_deps.entities) return Error("unavailable", "entity store is not running");
-    std::string q = req.get("query").asString(std::string());
-    if (q.empty()) return Error("invalid_request", "'query' is required");
-    if (q.size() > 512) return Error("invalid_request", "'query' is limited to 512 bytes");
-    std::string type = req.get("type").asString(std::string());
-    if (!type.empty() && type != "file" && type != "app" && type != "url")
-        return Error("invalid_request", "'type' must be file, app, url or omitted");
-    int limit = (int)ClampI(req.get("limit").asInt64(25), 1, 200);
-    const int64_t now = NowUtc();
-    std::vector<EntityScore> hits = m_deps.entities->Search(WarpJson::Utf8ToWide(q), type, limit, now);
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("now", now).Key("results").BeginArray();
-    for (const EntityScore& s : hits)
-    {
-        w.BeginObject();
-        WriteEntity(w, s.rec, true);
-        w.KV("relevance", s.relevance);
-        WriteScore(w, s);
-        w.EndObject();
-    }
-    w.EndArray().EndObject();
-    return out;
-}
-
-std::string ApiServer::GetChanges(const Value& req, const ApiClient& c)
-{
-    if (!m_deps.entities) return Error("unavailable", "entity store is not running");
-    const Value& sv = req.has("since") ? req.get("since") : req.get("since_seq");
-    int64_t since = (std::max)((int64_t)0, sv.asInt64(0));
-    int limit = (int)ClampI(req.get("limit").asInt64(1000), 1, 5000);
-    bool includeDeletes = req.get("include_deletes").asBool(true);
-    EntityChanges ch = m_deps.entities->GetChanges(since, limit, includeDeletes);
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("now", NowUtc())
-     .KV("reset", ch.reset).KV("next", ch.nextSeq).KV("current", ch.currentSeq).KV("more", ch.more).Key("upserts").BeginArray();
-    for (const EntityRecord& r : ch.upserts)
-    {
-        w.BeginObject();
-        WriteEntity(w, r, c.activityScope);
-        w.EndObject();
-    }
-    w.EndArray().Key("deletes").BeginArray();
-    for (const EntityTombstone& t : ch.deletes)
-        w.BeginObject().KV("entity_key", t.entityKey).KV("entity_type", t.entityType).KV("change_seq", t.changeSeq)
-         .KV("reason", t.reason).KV("ts", t.ts).EndObject();
-    w.EndArray().EndObject();
-    return out;
-}
-
-std::string ApiServer::WaitForChanges(const Value& req)
-{
-    const Value& sv = req.has("since") ? req.get("since") : req.get("since_seq");
-    int64_t since = (std::max)((int64_t)0, sv.asInt64(0));
-    DWORD timeout = (DWORD)ClampI(req.get("timeout_ms").asInt64(20000), 0, 25000);
-    bool changed = false;
-    bool throttled = false;
-    if (++m_longPolls > kMaxLongPolls) throttled = true;
-    else
-    {
-        // Wait in slices so Stop() never has to wait for a parked long-poll.
-        const ULONGLONG deadline = GetTickCount64() + timeout;
-        for (;;)
-        {
-            const ULONGLONG tick = GetTickCount64();
-            const DWORD slice = tick >= deadline ? 0 : (DWORD)(std::min<ULONGLONG>)(deadline - tick, 250);
-            changed = m_deps.store->WaitForChange(since, slice);
-            if (changed || slice == 0 || !m_deps.store->IsOpen() || WaitForSingleObject(m_stopEvent, 0) == WAIT_OBJECT_0)
-                break;
-        }
-    }
-    --m_longPolls;
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("changed", changed || m_deps.store->CurrentChangeSeq() > since)
-     .KV("current", m_deps.store->CurrentChangeSeq()).KV("reset_seq", m_deps.store->ResetSeq());
-    if (throttled) w.KV("retry_after_ms", (int64_t)1000);
-    w.EndObject();
-    return out;
-}
-
-std::string ApiServer::QueryTimeline(const Value& req)
-{
-    const int64_t now = NowUtc();
-    int64_t end = req.has("end") ? req.get("end").asInt64(now) : now;
-    int64_t start = req.has("start") ? req.get("start").asInt64(0) : end - 3600;
-    if (start <= 0 || end <= 0 || end < start) return Error("invalid_request", "'start'/'end' must be Unix seconds with start <= end");
-    bool sessions = false, threads = false;
-    uint32_t types = ParseTypes(req.get("types"), sessions, threads);
-    if (!req.has("types") || (types == 0 && !sessions && !threads)) { types = EVENT_TYPE_ALL; sessions = threads = true; }
-    const int limit = (int)ClampI(req.get("limit").asInt64(1000), 1, 20000);
-    const double minConf = req.get("min_confidence").asDouble(0.0);
-    const Value& cursor = req.get("cursor");
-    ActivityStore* st = m_deps.store;
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("start", start).KV("end", end);
-    std::vector<std::pair<std::string, int64_t>> next;
-    if (types & EVENT_TYPE_FILE)
-    {
-        auto rows = st->QueryFiles(start, end, limit + 1, cursor.get("file").asInt64(0), minConf);
-        bool more = (int)rows.size() > limit;
-        if (more) { rows.resize((size_t)limit); next.emplace_back("file", rows.back().id); }
-        w.Key("files").BeginArray();
-        for (const FileActivity& a : rows)
-        {
-            w.BeginObject().KV("id", a.id).KV("timestamp", a.timestampUtc).KV("action", a.action).KV("path", a.path);
-            if (!a.oldPath.empty()) w.KV("old_path", a.oldPath);
-            w.KV("entity_key", a.entityKey).KV("source", a.source).KV("confidence", a.confidence).EndObject();
-        }
-        w.EndArray();
-    }
-    if (types & EVENT_TYPE_APP_LAUNCH)
-    {
-        auto rows = st->QueryLaunches(start, end, limit + 1, cursor.get("app_launch").asInt64(0), minConf);
-        bool more = (int)rows.size() > limit;
-        if (more) { rows.resize((size_t)limit); next.emplace_back("app_launch", rows.back().id); }
-        w.Key("app_launches").BeginArray();
-        for (const AppLaunchActivity& a : rows)
-            w.BeginObject().KV("id", a.id).KV("timestamp", a.timestampUtc).KV("exe_name", a.exeName).KV("exe_path", a.exePath)
-             .KV("aumid", a.aumid).KV("confidence", a.confidence).EndObject();
-        w.EndArray();
-    }
-    if (types & EVENT_TYPE_APP_FOCUS)
-    {
-        auto rows = st->QueryFocus(start, end, limit + 1, cursor.get("app_focus").asInt64(0), minConf);
-        bool more = (int)rows.size() > limit;
-        if (more) { rows.resize((size_t)limit); next.emplace_back("app_focus", rows.back().id); }
-        w.Key("focus").BeginArray();
-        for (const AppFocusActivity& f : rows)
-        {
-            w.BeginObject().KV("id", f.id).KV("start_ts", f.startTs).KV("end_ts", f.endTs)
-             .KV("exe_name", f.exeName).KV("exe_path", f.exePath).KV("aumid", f.aumid).KV("window_title", f.windowTitle)
-             .KV("attention_status", f.attentionStatus).KV("unknown_attention_secs", f.unknownSecs).KV("doc_resolution", f.docResolution);
-            w.Key("active_secs"); if (f.activeSecs < 0) w.Null(); else w.Int(f.activeSecs);
-            w.Key("passive_secs"); if (f.passiveSecs < 0) w.Null(); else w.Int(f.passiveSecs);
-            w.Key("idle_secs"); if (f.idleSecs < 0) w.Null(); else w.Int(f.idleSecs);
-            if (!f.docKey.empty()) w.KV("doc_key", f.docKey).KV("doc_display", f.docDisplay).KV("doc_type", f.docType);
-            w.EndObject();
-        }
-        w.EndArray();
-    }
-    if (types & EVENT_TYPE_BROWSING)
-    {
-        auto rows = st->QueryBrowsing(start, end, limit + 1, cursor.get("browsing").asInt64(0), minConf);
-        bool more = (int)rows.size() > limit;
-        if (more) { rows.resize((size_t)limit); next.emplace_back("browsing", rows.back().id); }
-        w.Key("browsing").BeginArray();
-        for (const BrowsingActivity& b : rows)
-            w.BeginObject().KV("id", b.id).KV("timestamp", b.timestampUtc).KV("browser", b.browser).KV("title", b.title)
-             .KV("url", b.url).KV("entity_key", b.entityKey).EndObject();
-        w.EndArray();
-    }
-    if (sessions && m_deps.history)
-    {
-        w.Key("sessions").BeginArray();
-        for (const WorkSessionInfo& s : m_deps.history->GetSessions(start, end, 500))
-            w.BeginObject().KV("id", s.id).KV("start_ts", s.startTs).KV("end_ts", s.endTs)
-             .KV("active_secs", (int64_t)s.activeSecs).KV("passive_secs", (int64_t)s.passiveSecs)
-             .KV("accounting_version", s.accountingVersion).EndObject();
-        w.EndArray();
-    }
-    if (threads && m_deps.history)
-    {
-        w.Key("threads").BeginArray();
-        for (const WorkThreadInfo& t : m_deps.history->GetThreads(start, end, 50, false))
-        {
-            w.BeginObject().KV("id", t.id).KV("label", t.label).KV("active_secs_in_range", t.activeSecsInRange).Key("spans").BeginArray();
-            for (const auto& sp : t.spans) w.BeginArray().Int(sp.first).Int(sp.second).EndArray();
-            w.EndArray().EndObject();
-        }
-        w.EndArray();
-    }
-    w.Key("next_cursor");
-    if (next.empty()) w.Null();
-    else
-    {
-        w.BeginObject();
-        for (const auto& kv : next) w.KV(kv.first, kv.second);
-        w.EndObject();
-    }
-    w.EndObject();
-    return out;
-}
-
-std::string ApiServer::GetWorkThreads(const Value& req)
-{
-    if (!m_deps.history) return Error("unavailable", "history engine is not running");
-    const int64_t now = NowUtc();
-    int64_t end = req.has("end") ? req.get("end").asInt64(now) : now;
-    int64_t start = req.has("start") ? req.get("start").asInt64(0) : end - 7LL * 86400;
-    if (end < start) return Error("invalid_request", "'start' must be <= 'end'");
-    int limit = (int)ClampI(req.get("limit").asInt64(20), 1, 200);
-    bool members = req.get("members").asBool(true);
-    std::vector<WorkThreadInfo> threads = m_deps.history->GetThreads(start, end, limit, members);
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("start", start).KV("end", end)
-     .KV("current_thread", m_deps.history->CurrentThreadId()).Key("threads").BeginArray();
-    for (const WorkThreadInfo& t : threads)
-    {
-        w.BeginObject().KV("id", t.id).KV("label", t.label).KV("first_ts", t.firstTs).KV("last_ts", t.lastTs)
-         .KV("active_secs", (int64_t)std::llround(t.activeSecs)).KV("active_secs_in_range", (int64_t)std::llround(t.activeSecsInRange))
-         .KV("project", t.projectKey).KV("current", t.current).KV("change_seq", t.changeSeq).Key("spans").BeginArray();
-        for (const auto& sp : t.spans) w.BeginArray().Int(sp.first).Int(sp.second).EndArray();
-        w.EndArray();
-        if (members)
-        {
-            w.Key("members").BeginArray();
-            for (const WorkThreadMember& m : t.members)
-            {
-                w.BeginObject().KV("entity_key", m.entityKey).KV("entity_type", m.entityType).KV("display_name", m.display);
-                if (!m.title.empty()) w.KV("title", m.title);
-                w.KV("weight", m.weight).EndObject();
-            }
-            w.EndArray();
-        }
-        w.EndObject();
-    }
-    w.EndArray().EndObject();
-    return out;
-}
-
-std::string ApiServer::GetRelated(const Value& req)
-{
-    if (!m_deps.history) return Error("unavailable", "history engine is not running");
-    std::string key = req.get("entity_key").asString(std::string());
-    if (key.empty()) key = NormalizeRaw(req.get("key").asString(std::string()));
-    if (key.empty()) return Error("invalid_request", "'key' or 'entity_key' is required");
-    int limit = (int)ClampI(req.get("limit").asInt64(20), 1, 100);
-    std::vector<RelatedEntity> rel = m_deps.history->Related(key, limit);
-
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("entity_key", key).Key("results").BeginArray();
-    for (const RelatedEntity& r : rel)
-        w.BeginObject().KV("entity_key", r.entityKey).KV("entity_type", r.entityType).KV("display_name", r.display)
-         .KV("weight", r.weight).KV("last_ts", r.lastTs).EndObject();
-    w.EndArray().EndObject();
-    return out;
-}
-
-std::string ApiServer::GetCurrentContext(const Value& req)
-{
-    if (!m_deps.context) return Error("unavailable", "context inference is not running");
-    bool includeVector = req.get("include_vector").asBool(false);
-    std::string ctx = m_deps.context->GetCurrentContextJson(includeVector);
-    std::string out;
-    Writer w(out);
-    w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).Key("context").Raw(ctx);
-    if (m_deps.history)
-        w.Key("thread").BeginObject().KV("id", m_deps.history->CurrentThreadId()).KV("label", m_deps.history->CurrentThreadLabel()).EndObject();
-    w.EndObject();
     return out;
 }
 
@@ -1479,6 +1068,8 @@ std::string ApiServer::GetStatus(const ApiClient& c)
     if (m_deps.store)
     {
         ActivityStore::Stats st = m_deps.store->GetStats();
+        int64_t subjects = 0, summaries = 0, contexts = 0;
+        if (m_deps.store->IsOpen()) m_deps.store->CountSummaries(subjects, summaries, contexts);
         w.Key("store").BeginObject().KV("open", m_deps.store->IsOpen());
         if (full) w.KV("path", m_deps.store->Path());
         w.KV("schema_version", (int64_t)st.schemaVersion).KV("integrity", st.integrity)
@@ -1486,14 +1077,35 @@ std::string ApiServer::GetStatus(const ApiClient& c)
          .KV("enqueued", (uint64_t)st.enqueued).KV("dropped", (uint64_t)st.dropped).KV("written", (uint64_t)st.written)
          .KV("batches", (uint64_t)st.batches).KV("write_errors", (uint64_t)st.writeErrors).KV("last_commit_utc", st.lastCommitUtc)
          .KV("change_seq", st.changeSeq).KV("reset_seq", st.resetSeq)
-         .KV("raw_retention_days", (int64_t)st.rawRetentionDays).KV("entity_retention_days", (int64_t)st.entityRetentionDays).EndObject();
+         .KV("raw_retention_days", (int64_t)st.rawRetentionDays).KV("summary_retention_days", (int64_t)st.summaryRetentionDays)
+         .KV("subjects", subjects).KV("summaries", summaries).KV("context_summaries", contexts).EndObject();
+    }
+    if (m_deps.engine)
+    {
+        const SummaryEngine::Status e = m_deps.engine->GetStatus();
+        w.Key("summaries").BeginObject().KV("enabled", e.enabled).KV("running", e.running).KV("paused", e.paused)
+         .KV("blocked_on_battery", e.onBatteryBlocked).KV("model_state", e.modelState).KV("model", e.model);
+        if (!e.unavailableReason.empty()) w.KV("unavailable_reason", e.unavailableReason);
+        if (full)
+        {
+            w.KV("model_file", e.modelFile).KV("projector_file", e.mmprojFile);
+            if (!e.currentJob.empty()) w.KV("current_job", e.currentJob);
+            if (!e.lastError.empty()) w.KV("last_error", e.lastError);
+        }
+        w.KV("queued", (int64_t)e.queued).KV("queued_fresh", (int64_t)e.queuedFresh).KV("queued_backlog", (int64_t)e.queuedBacklog)
+         .KV("queued_context", (int64_t)e.queuedContext).KV("summarized", e.summarized).KV("fallbacks", e.fallbacks)
+         .KV("failures", e.failures).KV("context_summaries", e.contexts).KV("catalog_hits", e.catalogHits).KV("skipped", e.skipped)
+         .KV("last_summary_ms", e.lastSummaryMs).KV("last_model_seconds", e.lastModelSeconds)
+         .KV("app_catalog_entries", (int64_t)e.appCatalogEntries)
+         .Key("workers").BeginObject().KV("inference_pid", (uint64_t)e.inferencePid).KV("inference_integrity", e.inferenceIntegrity)
+         .KV("inference_peak_commit_bytes", e.inferencePeakCommit).KV("content_pid", (uint64_t)e.contentPid)
+         .KV("content_integrity", e.contentIntegrity).EndObject().EndObject();
     }
 
     Stats a = GetStats();
     w.Key("api").BeginObject().KV("requests", (uint64_t)a.requests).KV("errors", (uint64_t)a.errors)
      .KV("rejected", (uint64_t)a.rejected).KV("busy", (uint64_t)a.busy).KV("active_connections", (int64_t)a.activeConnections)
-     .KV("session_pipe", m_session.name).KV("session_pipe_owned", a.sessionPipeOwned)
-     .KV("legacy_pipe", m_legacy.name).KV("legacy_pipe_owned", a.legacyPipeOwned).EndObject();
+     .KV("pipe", m_session.name).KV("pipe_owned", a.pipeOwned).EndObject();
 
     if (m_deps.statusProvider) m_deps.statusProvider(w, full);
 
@@ -1523,7 +1135,7 @@ std::string ApiServer::Purge(const Value& req)
     spec.startUtc = req.get("start").asInt64(0);
     spec.endUtc = req.get("end").asInt64(0);
     spec.entityKey = req.get("entity_key").asString(std::string());
-    if (spec.entityKey.empty() && req.has("key")) spec.entityKey = NormalizeRaw(req.get("key").asString(std::string()));
+    if (spec.entityKey.empty() && req.has("key")) spec.entityKey = EntityKey::NormalizeKey(WarpJson::Utf8ToWide(req.get("key").asString(std::string())));
     spec.domain = WarpJson::Utf8ToWide(req.get("domain").asString(std::string()));
     spec.pathPrefix = WarpJson::Utf8ToWide(req.get("path_prefix").asString(std::string()));
     const int criteria = ((spec.startUtc > 0 || spec.endUtc > 0) ? 1 : 0) + (spec.entityKey.empty() ? 0 : 1) +
@@ -1537,9 +1149,12 @@ std::string ApiServer::Purge(const Value& req)
         return Error("invalid_request", "'start' must be <= 'end'");
     int64_t rows = 0;
     bool ok = m_deps.store->Purge(spec, rows);
-    if (ok && m_deps.context) m_deps.context->ClearHistory();     // in-memory snapshots may mention purged items
     WARP_LOG_INFO("api", "purge requested: ok=%d rows=%lld", ok ? 1 : 0, (long long)rows);
     if (!ok) return Error("internal_error", "the purge did not complete (store busy or closed); nothing was reported as deleted");
+    {
+        std::lock_guard<std::mutex> lock(m_searchMtx);   // frozen search frames may describe purged items
+        m_searchFrames.clear();
+    }
     std::string out;
     Writer w(out);
     w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).KV("rows_deleted", rows).EndObject();

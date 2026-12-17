@@ -35,6 +35,11 @@ projectContext.md
 packages/
 *.nupkg
 
+# llama.cpp runtime DLLs (downloaded and verified by scripts/fetch_models.ps1)
+runtime/
+# Verified-download cache (scripts/fetch_models.ps1 -CacheDir .cache/warp-downloads, as CI uses it)
+.cache/
+
 # ML model files (too large for git � download separately)
 models/
 

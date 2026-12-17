@@ -3,8 +3,11 @@
 #include "framework.h"
 #include "EntityKey.h"
 #include "sqlite3.h"
+#include "UrlCanonicalizer.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <cwctype>
 #include <new>
 #include <vector>
 
@@ -505,5 +508,72 @@ void RegisterSqliteFunctions(sqlite3* db)
     {
         OutputDebugStringW(L"WARP: failed to register SQL function warp_file_key\n");
     }
+}
+std::string WebKey(const std::wstring& canonicalUrl, const std::wstring& docId, const std::wstring& title)
+{
+    if (!docId.empty())        return DocKey(docId);
+    if (!canonicalUrl.empty()) return UrlKey(canonicalUrl);
+    return Key(title);
+}
+
+std::string NormalizeKey(const std::wstring& raw)
+{
+    if (raw.empty()) return std::string();
+    // Keys WARP itself hands out round-trip unchanged: packaged apps and document identities produced by
+    // UrlCanonicalizer ("yt:", "gdoc:", "gh:owner/repo#pr12", ...).
+    static const wchar_t* const kOpaquePrefixes[] = {
+        L"aumid:", L"doc:", L"yt:", L"gdoc:", L"gdrive:", L"spo:", L"spo-path:", L"od:", L"gh:", L"ado:", L"figma:", L"jira:",
+    };
+    for (const wchar_t* p : kOpaquePrefixes)
+    {
+        const size_t n = wcslen(p);
+        if (raw.size() > n && _wcsnicmp(raw.c_str(), p, n) == 0)
+            return _wcsicmp(p, L"aumid:") == 0 ? Key(raw) : DocKey(raw);
+    }
+    // Windows paths are decided before any URL heuristics.
+    const bool drivePath = raw.size() >= 3 && std::iswalpha(raw[0]) && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/');
+    const bool uncPath = raw.size() >= 2 && (raw[0] == L'\\' || raw[0] == L'/') && (raw[1] == L'\\' || raw[1] == L'/');
+    if (drivePath || uncPath) return FileKey(raw);
+    // Packaged-app identity: "Family_hash!AppId" (no path separators; bare domains never contain '!').
+    if (raw.find(L'!') != std::wstring::npos && raw.find(L'\\') == std::wstring::npos && raw.find(L'/') == std::wstring::npos)
+        return AppKey(raw);
+    if (UrlCanon::LooksLikeUrl(raw))
+    {
+        UrlCanon::Result r = UrlCanon::Canonicalize(raw);
+        if (r.excluded || (r.canonical.empty() && r.docId.empty())) return std::string();
+        return WebKey(r.canonical, r.docId, std::wstring());
+    }
+    return FileKey(raw);
+}
+
+bool IsTransientFileName(const std::wstring& path)
+{
+    size_t slash = path.find_last_of(L"\\/");
+    std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    if (name.empty()) return true;
+    std::wstring n;
+    n.reserve(name.size());
+    for (wchar_t c : name) n.push_back((wchar_t)std::towlower(c));
+
+    static const wchar_t* const kPrefixes[] = { L"~$", L"~wrl", L"~rf", L"~df", L".~lock.", L".#", L"~" };
+    for (const wchar_t* p : kPrefixes)
+        if (n.compare(0, wcslen(p), p) == 0) return true;
+
+    static const wchar_t* const kSuffixes[] = {
+        L".tmp", L".temp", L".crdownload", L".partial", L".part", L".download", L".opdownload",
+        L".swp", L".swo", L".swx", L"~", L".lock", L".lck", L".ldb", L".laccdb", L".asd", L".wbk",
+        L".~tmp", L".bak", L".dwl", L".dwl2", L".sb-", L".!ut", L".dtmp",
+    };
+    for (const wchar_t* s : kSuffixes)
+    {
+        size_t len = wcslen(s);
+        if (n.size() >= len && n.compare(n.size() - len, len, s) == 0) return true;
+    }
+    // Office / Adobe autosave and atomic-save names, e.g. "report.docx.sb-1a2b3c" or "4A3F1B2C" (8 hex, no extension).
+    if (n.find(L".sb-") != std::wstring::npos) return true;
+    if (n.size() == 8 && n.find(L'.') == std::wstring::npos &&
+        std::all_of(n.begin(), n.end(), [](wchar_t c) { return std::iswxdigit(c) != 0; }))
+        return true;
+    return false;
 }
 }

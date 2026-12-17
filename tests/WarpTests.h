@@ -5,7 +5,7 @@
 //
 // CHECK* records a failure and continues; REQUIRE aborts the current test. Tests run in
 // registration order; `WarpTests.exe /filter Store.` runs a subset (also --filter / -filter). A
-// watchdog terminates the process if the run exceeds /timeout seconds (default 600), so a
+// watchdog terminates the process if the run exceeds /timeout seconds (default 900), so a
 // deadlock fails CI instead of hanging it.
 
 #include <windows.h>
@@ -54,6 +54,19 @@ namespace wt
         else return "<value>";
     }
 
+    // Thrown by Skip(): the test is reported as skipped, not failed.
+    struct Skipped { std::string reason; };
+    [[noreturn]] void Skip(const std::string& reason);
+
+    std::wstring ThisExe();                              // full path of WarpTests.exe
+    std::wstring RepoRoot();                             // the folder holding data\app_catalog.json
+    std::wstring Fixture(const std::wstring& relative);  // <repo>\tests\fixtures\<relative>
+    // Folder with llama.dll and models\qwen3.5-* for the model tests: %WARP_TEST_APPDIR%, else
+    // <repo>\build\<platform>\Release. Empty when absent; RequireModels() then skips the test
+    // (or fails it when WARP_TEST_REQUIRE_MODELS=1, as CI's model job sets).
+    std::wstring ModelAppDir();
+    std::wstring RequireModels();
+
     // Unique scratch directory under %TEMP%, removed (best effort) when destroyed.
     class TempDir
     {
@@ -86,8 +99,8 @@ namespace wt
 
 #define CHECK_EQ(a, b)                                                                        \
     do {                                                                                      \
-        const auto& wt_a = (a);                                                               \
-        const auto& wt_b = (b);                                                               \
+        const auto wt_a = (a);     /* copies: a reference into a temporary would dangle */    \
+        const auto wt_b = (b);                                                                \
         if (!(wt_a == wt_b))                                                                  \
             ::wt::Fail(__FILE__, __LINE__, std::string("CHECK_EQ(" #a ", " #b "): ") +        \
                                                ::wt::Show(wt_a) + " != " + ::wt::Show(wt_b)); \

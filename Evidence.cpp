@@ -3,7 +3,6 @@
 #include "ActivityStore.h"
 #include "Attention.h"
 #include "EntityKey.h"
-#include "EntityStore.h"
 #include "Json.h"
 #include "sqlite3.h"
 
@@ -390,45 +389,6 @@ namespace Evidence
     }
 } // namespace Evidence
 
-bool ActivityStore::MigrateV5()
-{
-    if (Scalar(m_wdb, "PRAGMA user_version") >= 5) return true;
-    try
-    {
-        Exec(m_wdb, "BEGIN IMMEDIATE");
-        Exec(m_wdb,
-            "CREATE TABLE IF NOT EXISTS evidence_relation(id TEXT PRIMARY KEY,from_key TEXT NOT NULL,to_key TEXT NOT NULL,"
-            "kind TEXT NOT NULL,start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,received_ms INTEGER NOT NULL,"
-            "quality REAL NOT NULL,source TEXT NOT NULL,basis TEXT NOT NULL) WITHOUT ROWID;"
-            "CREATE INDEX IF NOT EXISTS idx_relation_time ON evidence_relation(end_ms,start_ms);"
-            "CREATE INDEX IF NOT EXISTS idx_relation_from ON evidence_relation(from_key);"
-            "CREATE INDEX IF NOT EXISTS idx_relation_to ON evidence_relation(to_key);"
-            "CREATE TABLE IF NOT EXISTS relation_support(relation_id TEXT NOT NULL,support_id TEXT NOT NULL,"
-            "PRIMARY KEY(relation_id,support_id)) WITHOUT ROWID;"
-            "CREATE INDEX IF NOT EXISTS idx_relation_support ON relation_support(support_id);"
-            "CREATE TABLE IF NOT EXISTS task_support(evidence_id TEXT PRIMARY KEY,thread_id INTEGER NOT NULL,entity_key TEXT NOT NULL,"
-            "last_ms INTEGER NOT NULL) WITHOUT ROWID;"
-            "CREATE TRIGGER IF NOT EXISTS relation_delete AFTER DELETE ON evidence_relation BEGIN "
-            "DELETE FROM relation_support WHERE relation_id=old.id; END;"
-            "CREATE TRIGGER IF NOT EXISTS relation_observation_delete AFTER DELETE ON observation BEGIN "
-            "DELETE FROM evidence_relation WHERE id IN (SELECT relation_id FROM relation_support WHERE support_id=old.id);"
-            "DELETE FROM task_support WHERE evidence_id=old.id; END;"
-            "DELETE FROM edge;");
-        if (!Scalar(m_wdb, "SELECT COUNT(*) FROM pragma_table_info('work_thread') WHERE name='evidence_version'"))
-            Exec(m_wdb, "ALTER TABLE work_thread ADD COLUMN evidence_version INTEGER NOT NULL DEFAULT 0;");
-        if (!Scalar(m_wdb, "SELECT COUNT(*) FROM pragma_table_info('artifact_alias') WHERE name='closed_received_ms'"))
-            Exec(m_wdb, "ALTER TABLE artifact_alias ADD COLUMN closed_received_ms INTEGER NOT NULL DEFAULT 0;");
-        Exec(m_wdb, "INSERT OR REPLACE INTO meta(key,value) VALUES('relations_available_from','" +
-            std::to_string(Evidence::NowMs()) + "'); PRAGMA user_version=5; COMMIT;");
-        return true;
-    }
-    catch (...)
-    {
-        sqlite3_exec(m_wdb, "ROLLBACK", nullptr, nullptr, nullptr);
-        return false;
-    }
-}
-
 void ActivityStore::PersistRelation(WriterContext& w, EvidenceRelation r)
 {
     if (r.from.empty() || r.to.empty() || r.from == r.to || r.support.empty() || r.endMs <= r.startMs) return;
@@ -464,7 +424,7 @@ void ActivityStore::RelateFile(WriterContext& w, const FileEventRecord& r)
 {
     const auto& e = r.ctx.evidence;
     if (r.isDir || e.redaction != "none" || e.replayed || e.timestampKind == "recency_observation" || r.action == L"DELETE" ||
-        EntityStore::IsTransientFileName(r.path)) return;
+        EntityKey::IsTransientFileName(r.path)) return;
     auto add = [&](const std::string& to, const char* kind, const char* basis, double quality) {
         EvidenceRelation relation;
         relation.from = EntityKey::FileKey(r.path); relation.to = to;
@@ -532,70 +492,6 @@ void ActivityStore::RelateFocus(WriterContext& w, const FocusEventRecord& r)
         transition.basis = "adjacent_active_episodes_weak_proximity_only";
         if (transition.from > transition.to) std::swap(transition.from, transition.to);
         PersistRelation(w, std::move(transition));
-    }
-}
-
-bool ActivityStore::MigrateV4()
-{
-    if (Scalar(m_wdb, "PRAGMA user_version") >= 4)
-        return true;
-    try
-    {
-        Exec(m_wdb, "BEGIN IMMEDIATE");
-        Exec(m_wdb,
-             "CREATE TABLE IF NOT EXISTS observation (id TEXT PRIMARY KEY,kind TEXT NOT NULL,row_id INTEGER NOT NULL,"
-             "event_ms INTEGER NOT NULL,received_ms INTEGER NOT NULL,payload TEXT NOT NULL,change_seq INTEGER NOT NULL,"
-             "UNIQUE(kind,row_id)) WITHOUT ROWID;"
-             "CREATE INDEX IF NOT EXISTS idx_observation_time ON observation(kind,event_ms);"
-             "CREATE TABLE IF NOT EXISTS activity_episode (episode_id TEXT NOT NULL,revision INTEGER NOT NULL,kind "
-             "TEXT NOT NULL,"
-             "start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,entity_key TEXT NOT NULL,app_key TEXT NOT NULL,"
-             "display TEXT NOT NULL,title TEXT NOT NULL,exposure_ms INTEGER NOT NULL,active_ms INTEGER,passive_ms "
-             "INTEGER,idle_ms INTEGER,"
-             "unknown_ms INTEGER NOT NULL,state TEXT NOT NULL,raw_id INTEGER NOT NULL,received_ms INTEGER NOT "
-             "NULL,payload TEXT NOT NULL,"
-             "PRIMARY KEY(episode_id,revision)) WITHOUT ROWID;"
-             "CREATE INDEX IF NOT EXISTS idx_episode_interval ON activity_episode(end_ms,start_ms);"
-             "CREATE INDEX IF NOT EXISTS idx_episode_raw ON activity_episode(kind,raw_id);"
-             "CREATE TABLE IF NOT EXISTS source_coverage (source TEXT NOT NULL,instance TEXT NOT NULL,start_ms INTEGER "
-             "NOT NULL,"
-             "end_ms INTEGER NOT NULL,state TEXT NOT NULL,reason TEXT NOT NULL,dropped INTEGER NOT NULL,received_ms "
-             "INTEGER NOT NULL,"
-             "PRIMARY KEY(source,instance,start_ms)) WITHOUT ROWID;"
-             "CREATE INDEX IF NOT EXISTS idx_coverage_interval ON source_coverage(end_ms,start_ms);"
-             "CREATE TABLE IF NOT EXISTS artifact_alias (path_key TEXT NOT NULL,from_ms INTEGER NOT NULL,to_ms INTEGER "
-             "NOT NULL DEFAULT 0,"
-             "artifact_id TEXT NOT NULL,physical_id TEXT NOT NULL,basis TEXT NOT NULL,evidence_id TEXT NOT NULL,"
-             "PRIMARY KEY(path_key,from_ms)) WITHOUT ROWID;"
-             "CREATE INDEX IF NOT EXISTS idx_artifact_id ON artifact_alias(artifact_id);"
-             "CREATE INDEX IF NOT EXISTS idx_artifact_physical ON artifact_alias(physical_id,to_ms);"
-             "CREATE INDEX IF NOT EXISTS idx_artifact_evidence ON artifact_alias(evidence_id);"
-             "CREATE TABLE IF NOT EXISTS privacy_scope(kind INTEGER NOT NULL,scope_hash TEXT NOT NULL,from_ms INTEGER "
-             "NOT NULL,"
-             "to_ms INTEGER NOT NULL,PRIMARY KEY(kind,scope_hash)) WITHOUT ROWID;");
-        const char* tables[] = {"file_activity", "app_launch_activity", "browsing_activity", "app_focus_activity",
-                                "presence_interval"};
-        const char* kinds[] = {"file", "launch", "browse", "focus", "presence"};
-        for (int i = 0; i < 5; ++i)
-        {
-            const std::string kind = kinds[i], table = tables[i];
-            Exec(m_wdb, "CREATE TRIGGER IF NOT EXISTS evidence_delete_" + kind + " AFTER DELETE ON " + table +
-                            " BEGIN DELETE FROM activity_episode WHERE kind='" + kind +
-                            "' AND raw_id=old.id;"
-                            "DELETE FROM artifact_alias WHERE evidence_id IN (SELECT id FROM observation WHERE kind='" +
-                            kind +
-                            "' AND row_id=old.id);"
-                            "DELETE FROM observation WHERE kind='" +
-                            kind + "' AND row_id=old.id; END;");
-        }
-        Exec(m_wdb, "INSERT OR IGNORE INTO meta(key,value) VALUES('evidence_available_from','" +
-                        std::to_string(Evidence::NowMs()) + "'); PRAGMA user_version=4; COMMIT;");
-        return true;
-    }
-    catch (...)
-    {
-        sqlite3_exec(m_wdb, "ROLLBACK", nullptr, nullptr, nullptr);
-        return false;
     }
 }
 
@@ -752,7 +648,7 @@ bool ActivityStore::RecordCoverage(SourceCoverage r)
 
 void ActivityStore::ResolveArtifact(WriterContext& w, FileEventRecord& r)
 {
-    if (r.isDir || EntityStore::IsTransientFileName(r.path))
+    if (r.isDir || EntityKey::IsTransientFileName(r.path))
         return;
     const std::string key = EntityKey::FileKey(r.path), old = EntityKey::FileKey(r.oldPath);
     const int64_t when = r.eventMs;
@@ -778,7 +674,7 @@ void ActivityStore::ResolveArtifact(WriterContext& w, FileEventRecord& r)
     if (r.action == L"CREATE" && (physical.empty() || target.physicalId != physical))
         identity = ArtifactAlias{};
     std::string basis = physical.empty() ? "path_fallback" : "volume_file_id";
-    if (r.action == L"RENAME" && !old.empty() && !EntityStore::IsTransientFileName(r.oldPath))
+    if (r.action == L"RENAME" && !old.empty() && !EntityKey::IsTransientFileName(r.oldPath))
     {
         const auto previous = find(old);
         if (!previous.artifactId.empty() &&
@@ -796,7 +692,7 @@ void ActivityStore::ResolveArtifact(WriterContext& w, FileEventRecord& r)
     else if (!target.artifactId.empty() && !physical.empty() && !target.physicalId.empty() &&
              physical != target.physicalId)
     {
-        if (r.action == L"MODIFY" || (r.action == L"RENAME" && EntityStore::IsTransientFileName(r.oldPath)))
+        if (r.action == L"MODIFY" || (r.action == L"RENAME" && EntityKey::IsTransientFileName(r.oldPath)))
             basis = "replacement_at_path";
         else
             identity = ArtifactAlias{}; // a new create/copy is not evidence of logical continuity
@@ -838,34 +734,6 @@ void ActivityStore::ResolveArtifact(WriterContext& w, FileEventRecord& r)
     Done(w.db, add);
 }
 
-std::vector<ArtifactAlias> ActivityStore::ResolveFileIdentity(const std::string& key, int64_t atMs, int limit)
-{
-    std::vector<ArtifactAlias> out;
-    auto lease = AcquireReader();
-    if (!lease)
-        return out;
-    Statement st(lease.get(),
-                 "SELECT path_key,from_ms,to_ms,artifact_id,physical_id,basis,evidence_id FROM artifact_alias "
-                 "WHERE artifact_id IN (SELECT artifact_id FROM artifact_alias WHERE path_key=?1 AND from_ms<=?2 "
-                 "AND (to_ms=0 OR to_ms>?2)) AND from_ms<=?2 ORDER BY from_ms,path_key LIMIT ?3");
-    Text(st, 1, key);
-    sqlite3_bind_int64(st, 2, atMs);
-    sqlite3_bind_int(st, 3, (std::max)(1, (std::min)(500, limit)));
-    while (sqlite3_step(st) == SQLITE_ROW)
-    {
-        ArtifactAlias a;
-        a.pathKey = Text(st, 0);
-        a.fromMs = sqlite3_column_int64(st, 1);
-        a.toMs = sqlite3_column_int64(st, 2);
-        a.artifactId = Text(st, 3);
-        a.physicalId = Text(st, 4);
-        a.basis = Text(st, 5);
-        a.evidenceId = Text(st, 6);
-        out.push_back(std::move(a));
-    }
-    return out;
-}
-
 void ActivityStore::PruneEvidence(WriterContext& w)
 {
     m_evidenceDirty = true;
@@ -887,7 +755,7 @@ void ActivityStore::PurgeEvidence(WriterContext& w, const PurgeSpec& spec)
     w.NextChangeSeq();
     // A privacy edit can trim, rather than delete, a supporting raw row.
     // Conservatively invalidate all derived associations and dedup support.
-    Exec(w.db, "DELETE FROM evidence_relation; DELETE FROM task_support;");
+    Exec(w.db, "DELETE FROM evidence_relation;");
     if (!spec.entityKey.empty())
     {
         Statement st(w.db, "DELETE FROM activity_episode WHERE entity_key=?1 OR app_key=?1");

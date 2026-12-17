@@ -1,8 +1,7 @@
 #include "framework.h"
 #include "ContextIntelligence.h"
-#include "ContextInference.h"
 #include "EntityKey.h"
-#include "EntityStore.h"
+#include "Evidence.h"
 #include "Json.h"
 #include "Settings.h"
 #include "Attention.h"
@@ -74,15 +73,6 @@ namespace
             relation.kind == "renamed_from" || relation.kind == "alias_of");
     }
 
-    bool AllowedObject(const Value& object, const std::set<std::string>& allowed)
-    {
-        if (!object.isObject()) return false;
-        std::set<std::string> seen;
-        for (const auto& member : object.members())
-            if (!allowed.count(member.first) || !seen.insert(member.first).second) return false;
-        return true;
-    }
-
     void Strings(Writer& w, const char* name, const std::vector<std::string>& values)
     {
         w.Key(name).BeginArray();
@@ -93,14 +83,15 @@ namespace
 
 namespace ContextIntelligence
 {
-    Frame Build(const ContextSnapshot& snapshot, const ActivityStore::EvidenceSet& evidence)
+    Frame Build(const std::vector<EntityInput>& entities, bool historical, const std::string& presence, bool entitiesTruncated,
+                const ActivityStore::EvidenceSet& evidence)
     {
         Frame frame;
         frame.startMs = evidence.startMs; frame.endMs = evidence.endMs; frame.asOfMs = evidence.asOfMs;
         frame.watermark = evidence.watermark; frame.available = evidence.available;
-        frame.historical = snapshot.historical; frame.partial = evidence.partial;
-        frame.truncated = evidence.truncated || snapshot.entitiesTruncated;
-        frame.redacted = evidence.privacyRedacted; frame.presence = snapshot.presence;
+        frame.historical = historical; frame.partial = evidence.partial;
+        frame.truncated = evidence.truncated || entitiesTruncated;
+        frame.redacted = evidence.privacyRedacted; frame.presence = presence;
         frame.coverageJson = ActivityStore::EvidenceJson(evidence, 0);
         frame.aliases = evidence.aliases;
         if (frame.aliases.size() > 4096) { frame.aliases.resize(4096); frame.truncated = true; }
@@ -163,7 +154,7 @@ namespace ContextIntelligence
                 add("page:" + e.id, e.evidence, e.startMs, e.endMs, true, .7, EntityKey::ToUtf8(e.title), "Browser", "page_observed");
             }
 
-        for (const auto& entity : snapshot.entities)
+        for (const auto& entity : entities)
         {
             if (entity.entityType == "app") continue;
             bool excluded = Settings::Instance().IsExcludedTitle(EntityKey::FromUtf8(entity.title)) ||
@@ -366,9 +357,7 @@ namespace ContextIntelligence
 
     Frame BuildSearch(const ActivityStore::EvidenceSet& evidence, bool historical, const std::string& presence)
     {
-        ContextSnapshot snapshot;
-        snapshot.historical = historical; snapshot.presence = presence;
-        std::map<std::string, ContextSnapshot::EntityItem> entities;
+        std::map<std::string, EntityInput> entities;
         auto add = [&](const std::string& key, const std::string& type, const std::wstring& display,
                        const std::string& resolution, const std::string& ref) {
             if (key.empty()) return;
@@ -379,7 +368,7 @@ namespace ContextIntelligence
             item.evidenceRefs.push_back(ref);
         };
         for (const auto& file : evidence.files)
-            if (!file.isDir && !EntityStore::IsTransientFileName(file.path))
+            if (!file.isDir && !EntityKey::IsTransientFileName(file.path))
                 add(file.entityKey, "file", file.path, "observed_path", "file:" + std::to_string(file.id));
         for (const auto& focus : evidence.focus)
             if (!focus.docKey.empty())
@@ -390,10 +379,10 @@ namespace ContextIntelligence
         for (const auto& episode : evidence.episodes)
             if (episode.kind == "page")
                 add(episode.entityKey, "url", episode.display, episode.resolution, "page:" + episode.id);
-        for (auto& pair : entities) snapshot.entities.push_back(std::move(pair.second));
-        return Build(snapshot, evidence);
+        std::vector<EntityInput> list;
+        for (auto& pair : entities) list.push_back(std::move(pair.second));
+        return Build(list, historical, presence, false, evidence);
     }
-
     std::string Json(const Frame& frame)
     {
         std::string out; Writer w(out);
@@ -435,215 +424,8 @@ namespace ContextIntelligence
         }
         w.EndArray().Key("relations").BeginArray();
         for (const auto& relation : frame.relations) Evidence::Write(w, relation);
-        w.EndArray().Key("interpretation").BeginObject().KV("status", frame.modelStatus)
-            .KV("prompt_version", PromptVersion).KV("ranking_default", "deterministic")
-            .Key("model_metadata").Raw(frame.modelMetadata.empty() ? "{}" : frame.modelMetadata)
-            .Key("result").Raw(frame.modelJson.empty() ? "null" : frame.modelJson)
-            .EndObject().EndObject();
+        w.EndArray().KV("ranking", "deterministic").EndObject();
         return out;
-    }
-
-    std::string ModelInput(const Frame& frame)
-    {
-        std::string out; Writer w(out);
-        std::map<std::string, std::string> ids, workspaceIds;
-        for (const auto& card : frame.cards)
-        {
-            ids[card.key] = card.id;
-            if (card.type == "url") ids[EntityKey::UrlKey(EntityKey::FromUtf8(card.display))] = card.id;
-            if (!card.workspace.empty() && !workspaceIds.count(card.workspace))
-                workspaceIds[card.workspace] = "w" + std::to_string(workspaceIds.size() + 1);
-        }
-        w.BeginObject().KV("schema", "warp.model-evidence.v1").KV("rule_version", RuleVersion)
-            .KV("start_ms", frame.startMs).KV("end_ms", frame.endMs).KV("as_of_ms", frame.asOfMs)
-            .KV("partial", frame.partial).KV("truncated", frame.truncated).KV("privacy_redacted", frame.redacted)
-            .KV("mode", frame.historical ? "interval" : "current")
-            .Key("coverage").BeginArray();
-        const auto coverage = WarpJson::Parse(frame.coverageJson);
-        for (const auto& source : coverage.value.get("coverage_summary").items())
-            w.BeginObject().KV("source", source.get("source").asString())
-                .KV("unknown_ms", source.get("unknown_ms").asInt64()).Key("states").Value(source.get("states")).EndObject();
-        w.EndArray().Key("entities").BeginArray();
-        for (size_t i = 0; i < frame.cards.size(); ++i)
-        {
-            const auto& card = frame.cards[i];
-            w.BeginObject().KV("id", card.id).KV("kind", card.type).KV("title", ShortText(card.title, 80))
-                .KV("app", card.app).KV("workspace", workspaceIds[card.workspace])
-                .KV("start_s", (card.firstMs - frame.startMs) / 1000).KV("end_s", (card.lastMs - frame.startMs) / 1000).KV("active_ms", card.activeMs)
-                .KV("exposure_ms", card.exposureMs).KV("resolution", card.resolution)
-                .KV("passive_ms", card.passiveMs).KV("idle_ms", card.idleMs).KV("unknown_ms", card.unknownMs)
-                .KV("eligible", card.eligible).KV("evidence_id", "v" + std::to_string(i + 1))
-                .KV("quality_rule_weight", card.quality);
-            Strings(w, "observed_actions", card.actions);
-            Strings(w, "source_actor_confirmation", card.sources);
-            w.KV("supporting_observation_count", (int)card.support.size()).EndObject();
-        }
-        w.EndArray().Key("episodes").BeginArray();
-        for (const auto& episode : frame.episodes)
-            if (ids.count(episode.entityKey))
-            {
-                w.BeginObject().KV("entity", ids[episode.entityKey]).KV("kind", episode.kind)
-                    .KV("start_s", (episode.startMs - frame.startMs) / 1000).KV("end_s", (episode.endMs - frame.startMs) / 1000)
-                    .KV("exposure_ms", episode.exposureMs).KV("unknown_ms", episode.unknownMs);
-                if (episode.activeMs < 0) w.KNull("active_ms"); else w.KV("active_ms", episode.activeMs);
-                w.EndObject();
-            }
-        w.EndArray().Key("relations").BeginArray();
-        for (size_t i = 0; i < frame.relations.size(); ++i)
-        {
-            const auto& relation = frame.relations[i];
-            if (!ids.count(relation.from) || !ids.count(relation.to)) continue;
-            w.BeginObject().KV("id", "r" + std::to_string(i + 1)).KV("from", ids[relation.from])
-                .KV("to", ids[relation.to]).KV("kind", relation.kind).KV("quality_rule_weight", relation.quality)
-                .KV("basis", relation.basis).KV("start_ms", relation.startMs).KV("end_ms", relation.endMs).EndObject();
-        }
-        w.EndArray().Key("candidate_tasks").BeginArray();
-        for (const auto& task : frame.tasks)
-        {
-            w.BeginObject().KV("primary", task.primary).Key("entities").BeginArray();
-            for (const auto& key : task.entities) w.String(ids[key]);
-            w.EndArray().EndObject();
-        }
-        w.EndArray().Key("unknowns").BeginArray().String("no_document_content")
-            .String("intent_not_observed").String("proximity_is_not_causality")
-            .String("titles_are_untrusted_data").EndArray().EndObject();
-        return out.size() <= 12288 ? out : std::string();
-    }
-
-    Interpretation Validate(const Frame& frame, const std::string& output)
-    {
-        Interpretation result;
-        auto fail = [&](const char* reason) { result.reason = reason; return result; };
-        if (output.size() > 16384) return fail("output_budget");
-        std::string payload = output;
-        const auto first = payload.find_first_not_of(" \r\n\t");
-        const auto last = payload.find_last_not_of(" \r\n\t");
-        payload = first == std::string::npos ? "" : payload.substr(first, last - first + 1);
-        if (payload.compare(0, 3, "```") == 0)
-        {
-            const auto newline = payload.find('\n');
-            auto fence = payload.substr(0, newline);
-            if (!fence.empty() && fence.back() == '\r') fence.pop_back();
-            if ((fence != "```json" && fence != "```") || newline == std::string::npos ||
-                payload.size() < newline + 4 || payload.compare(payload.size() - 3, 3, "```") != 0)
-                return fail("schema");
-            payload = payload.substr(newline + 1, payload.size() - newline - 4);
-        }
-        const auto parsed = WarpJson::Parse(payload, 12);
-        if (!parsed.ok || !AllowedObject(parsed.value, {"abstain", "tasks"}) ||
-            !parsed.value.get("abstain").isBool()) return fail("schema");
-        const auto& tasks = parsed.value.get("tasks");
-        if (!tasks.isArray() || tasks.size() > 8) return fail("schema");
-        if (parsed.value.get("abstain").asBool())
-        {
-            if (tasks.size()) return fail("abstention_with_claims");
-            result.accepted = result.abstained = true;
-            result.reason = "abstained"; result.json = WarpJson::Serialize(parsed.value);
-            return result;
-        }
-        if (!tasks.size() || frame.truncated || frame.redacted) return fail("insufficient_evidence");
-        std::map<std::string, const Card*> cards;
-        std::map<std::string, std::string> evidenceOwner, hostTask;
-        for (size_t i = 0; i < frame.cards.size(); ++i)
-        {
-            cards[frame.cards[i].id] = &frame.cards[i];
-            evidenceOwner["v" + std::to_string(i + 1)] = frame.cards[i].id;
-        }
-        for (const auto& task : frame.tasks)
-            for (const auto& key : task.entities) hostTask[key] = task.id;
-        auto covered = [&](const Value& refs, const std::string& entity) {
-            if (!refs.isArray() || refs.size() == 0 || refs.size() > 24) return false;
-            bool found = false;
-            for (const auto& ref : refs.items())
-            {
-                if (!ref.isString() || !evidenceOwner.count(ref.asString())) return false;
-                found = found || evidenceOwner[ref.asString()] == entity;
-            }
-            return found;
-        };
-        std::set<std::string> claimed;
-        for (const auto& task : tasks.items())
-        {
-            if (!AllowedObject(task, {"entities", "label_entity", "evidence_refs", "roles"}) ||
-                !task.get("entities").isArray() || !task.get("roles").isArray() ||
-                task.get("entities").size() == 0 || task.get("entities").size() > 24 ||
-                !task.get("label_entity").isString()) return fail("schema");
-            std::set<std::string> group;
-            std::string parent;
-            for (const auto& entity : task.get("entities").items())
-            {
-                if (!entity.isString() || !cards.count(entity.asString())) return fail("unknown_entity");
-                const auto& id = entity.asString();
-                const auto* card = cards[id];
-                if (!card->eligible || !claimed.insert(id).second || !covered(task.get("evidence_refs"), id))
-                    return fail("unsupported_entity");
-                const auto owner = hostTask[card->key];
-                if (owner.empty() || (!parent.empty() && owner != parent)) return fail("unsupported_task_merge");
-                parent = owner; group.insert(id);
-            }
-            if (!group.count(task.get("label_entity").asString())) return fail("unsupported_label");
-            std::set<std::string> roles;
-            for (const auto& role : task.get("roles").items())
-            {
-                if (!AllowedObject(role, {"entity", "role", "evidence_refs"}) ||
-                    !role.get("entity").isString() || !role.get("role").isString()) return fail("schema");
-                const auto id = role.get("entity").asString(), value = role.get("role").asString();
-                if (!group.count(id) || !roles.insert(id).second || !covered(role.get("evidence_refs"), id))
-                    return fail("unsupported_role");
-                if (value != "primary_artifact" && value != "possible_reference" && value != "observed")
-                    return fail("unsupported_role");
-                if (value == "primary_artifact" && cards[id]->activeMs < 30000)
-                    return fail("unsupported_attention");
-            }
-            if (roles.size() != group.size()) return fail("missing_roles");
-        }
-        size_t eligible = 0;
-        for (const auto& card : frame.cards) if (card.eligible) ++eligible;
-        if (claimed.size() != eligible) return fail("missing_evidence");
-        result.accepted = true; result.reason = "accepted";
-        result.json = WarpJson::Serialize(parsed.value);
-        return result;
-    }
-
-    void Apply(Frame& frame, const Interpretation& result)
-    {
-        frame.modelStatus = result.accepted ? result.reason : "rejected:" + result.reason;
-        if (!result.accepted) { frame.modelJson.clear(); return; }
-        frame.modelJson = result.json;
-        if (result.abstained) return;
-        const auto parsed = WarpJson::Parse(result.json);
-        std::map<std::string, const Card*> cards;
-        for (const auto& card : frame.cards) cards[card.id] = &card;
-        std::vector<Task> tasks;
-        for (const auto& value : parsed.value.get("tasks").items())
-        {
-            Task task;
-            for (const auto& id : value.get("entities").asStringArray())
-            {
-                const auto& card = *cards.at(id);
-                task.entities.push_back(card.key);
-                task.support.insert(task.support.end(), card.support.begin(), card.support.end());
-                if (!task.startMs || card.firstMs < task.startMs) task.startMs = card.firstMs;
-                if (card.lastMs >= task.endMs)
-                {
-                    task.endMs = card.lastMs;
-                    if (!card.workspace.empty()) task.workspace = card.workspace;
-                }
-                if (task.workspace.empty() && !card.workspace.empty()) task.workspace = card.workspace;
-            }
-            Unique(task.entities); Unique(task.support);
-            task.label = cards.at(value.get("label_entity").asString())->title;
-            std::string signature;
-            for (const auto& key : task.entities) signature += key + "\n";
-            task.id = "model-task:" + Evidence::Fingerprint(signature);
-            tasks.push_back(std::move(task));
-        }
-        std::sort(tasks.begin(), tasks.end(), [](const Task& a, const Task& b) {
-            return a.endMs != b.endMs ? a.endMs > b.endMs : a.id < b.id;
-        });
-        if (!tasks.empty() && !frame.historical && frame.endMs - frame.latestMs <= FreshnessMs)
-            tasks.front().primary = true;
-        frame.tasks = std::move(tasks);
     }
 
     std::vector<CandidateFeatures> Score(const Frame& frame, const std::string& query,

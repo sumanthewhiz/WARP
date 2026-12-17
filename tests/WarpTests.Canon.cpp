@@ -3,9 +3,9 @@
 // grammars, and FileCapture's pure path rules.
 #include "WarpTests.h"
 
+#include "AddressBarReader.h"
 #include "DocResolver.h"
 #include "EntityKey.h"
-#include "EntityStore.h"
 #include "FileCapture.h"
 #include "FocusTracker.h"
 #include "PrintMonitor.h"
@@ -13,6 +13,8 @@
 #include "sqlite3.h"
 
 #include <shlobj.h>
+#include <atomic>
+#include <thread>
 
 namespace
 {
@@ -151,19 +153,19 @@ TEST(EntityKey, SqlFunctionsAgreeWithCpp)
 
 TEST(EntityKey, ApiKeysRoundTrip)
 {
-    // Whatever WARP hands out as an entity key must normalize to itself (API ScoreEntities/Purge).
+    // Whatever WARP hands out as a key must normalize to itself (API GetSubjectSummaries/Purge).
     const std::string app = EntityKey::AppKey(L"Microsoft.WindowsNotepad_8wekyb3d8bbwe!App");
-    CHECK_EQ(EntityStore::NormalizeKey(L"Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"), app);
-    CHECK_EQ(EntityStore::NormalizeKey(EntityKey::FromUtf8(app)), app);
-    const std::string yt = EntityStore::NormalizeKey(L"https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    CHECK_EQ(EntityKey::NormalizeKey(L"Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"), app);
+    CHECK_EQ(EntityKey::NormalizeKey(EntityKey::FromUtf8(app)), app);
+    const std::string yt = EntityKey::NormalizeKey(L"https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     CHECK_EQ(yt, std::string("yt:dQw4w9WgXcQ"));
-    CHECK_EQ(EntityStore::NormalizeKey(EntityKey::FromUtf8(yt)), yt);
-    const std::string pr = EntityStore::NormalizeKey(L"https://github.com/Microsoft/WARP/pull/42");
-    CHECK_EQ(EntityStore::NormalizeKey(EntityKey::FromUtf8(pr)), pr);
-    CHECK_EQ(EntityStore::NormalizeKey(L"C:\\Data\\..\\Docs\\X.TXT"), std::string("c:\\docs\\x.txt"));
-    CHECK_EQ(EntityStore::NormalizeKey(L"\\\\srv\\share\\Plan.docx"), std::string("\\\\srv\\share\\plan.docx"));
-    CHECK(EntityStore::NormalizeKey(L"https://login.microsoftonline.com/common/oauth2/authorize").empty());
-    CHECK(EntityStore::NormalizeKey(L"").empty());
+    CHECK_EQ(EntityKey::NormalizeKey(EntityKey::FromUtf8(yt)), yt);
+    const std::string pr = EntityKey::NormalizeKey(L"https://github.com/Microsoft/WARP/pull/42");
+    CHECK_EQ(EntityKey::NormalizeKey(EntityKey::FromUtf8(pr)), pr);
+    CHECK_EQ(EntityKey::NormalizeKey(L"C:\\Data\\..\\Docs\\X.TXT"), std::string("c:\\docs\\x.txt"));
+    CHECK_EQ(EntityKey::NormalizeKey(L"\\\\srv\\share\\Plan.docx"), std::string("\\\\srv\\share\\plan.docx"));
+    CHECK(EntityKey::NormalizeKey(L"https://login.microsoftonline.com/common/oauth2/authorize").empty());
+    CHECK(EntityKey::NormalizeKey(L"").empty());
 }
 
 // ---------------------------------------------------------------- DocResolver
@@ -214,8 +216,8 @@ TEST(EntityKey, PreservesCaseSensitiveWebIdentity)
     CHECK(EntityKey::UrlKey(L"https://example.org/PlanA") != EntityKey::UrlKey(L"https://example.org/plana"));
     CHECK_EQ(EntityKey::UrlKey(L"HTTPS://EXAMPLE.ORG/PlanA?q=AbC"), std::string("https://example.org/PlanA?q=AbC"));
     CHECK(EntityKey::DocKey(L"gdoc:AbC123") != EntityKey::DocKey(L"gdoc:abc123"));
-    CHECK_EQ(EntityStore::NormalizeKey(L"GDOC:AbC123"), std::string("gdoc:AbC123"));
-    CHECK_EQ(EntityStore::NormalizeKey(L"https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit"),
+    CHECK_EQ(EntityKey::NormalizeKey(L"GDOC:AbC123"), std::string("gdoc:AbC123"));
+    CHECK_EQ(EntityKey::NormalizeKey(L"https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit"),
              std::string("gdoc:1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"));
 }
 
@@ -291,4 +293,73 @@ TEST(FileRules, DecidesRenamesOnTheDestination)
     CHECK(FileCapture::DecideRename(PC::Excluded, PC::User, false, false) == RO::CreateDest);
     CHECK(FileCapture::DecideRename(PC::Excluded, PC::Excluded, false, false) == RO::Drop);
     CHECK(FileCapture::DecideRename(PC::Transient, PC::Transient, false, false) == RO::Drop);
+}
+
+TEST(Web, ReadsTheVisibleTextOfARealBrowserPage)
+{
+    // Opt-in (it needs a browser on the desktop): WARP_TEST_BROWSER_WINDOW = hex HWND of a top-level
+    // Chromium / Edge / Firefox window showing a page; WARP_TEST_BROWSER_HOST = the page's host (as WebCapture
+    // passes it); WARP_TEST_BROWSER_EXPECT = a phrase of that page. The window does not need to be in the
+    // foreground; UI Automation reads it where it is. Only counts and the reader's structural detail are
+    // printed, never the page's text.
+    wchar_t env[64] = {}, host[256] = {}, expect[512] = {};
+    if (!GetEnvironmentVariableW(L"WARP_TEST_BROWSER_WINDOW", env, 64))
+        wt::Skip("set WARP_TEST_BROWSER_WINDOW to a browser window handle (hex) to run");
+    GetEnvironmentVariableW(L"WARP_TEST_BROWSER_HOST", host, 256);
+    GetEnvironmentVariableW(L"WARP_TEST_BROWSER_EXPECT", expect, 512);
+    const HWND root = reinterpret_cast<HWND>(static_cast<uintptr_t>(wcstoull(env, nullptr, 16)));
+    REQUIRE(IsWindow(root));
+    std::wstring text;
+    std::string detail;
+    AddressBarReader::Status status = AddressBarReader::Status::Failed;
+    const size_t maxChars = 6000;
+    const auto t0 = GetTickCount64();
+    std::thread([&]
+    {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // as WebCapture's worker thread
+        {
+            AddressBarReader reader;
+            if (reader.Init(500)) status = reader.ReadPageText(root, maxChars, nullptr, text, host, &detail);   // WebCapture's timeout
+            else status = AddressBarReader::Status::Unavailable;
+        }
+        CoUninitialize();
+    }).join();
+    std::printf("    read %zu characters in %llu ms [%s]\n", text.size(), GetTickCount64() - t0, detail.c_str());
+    CHECK(status == AddressBarReader::Status::Ok);
+    CHECK(text.size() >= 200);
+    CHECK(text.size() <= maxChars);
+    if (expect[0]) CHECK(text.find(expect) != std::wstring::npos);
+}
+
+TEST(Web, ThePageIsTheVisibleDocumentOfItsSiteNeverAPanelOrHiddenView)
+{
+    using D = AddressBarReader::PageDocument;
+    // Edge with the page, its sidebar (another site) and a hidden prerendered view of the same site.
+    std::vector<D> docs = { { false, true, 0 }, { true, false, 900'000 }, { true, true, 4'500'000 } };
+    CHECK(AddressBarReader::PageDocumentOrder(docs) == std::vector<size_t>{ 2 });
+    // A same-site frame that is on screen comes after the page.
+    docs.push_back({ true, true, 300'000 });
+    CHECK((AddressBarReader::PageDocumentOrder(docs) == std::vector<size_t>{ 2, 3 }));
+    // Without a site match (no URL exposed, or no host given) only the largest visible document is read:
+    // the sidebar is never read in the page's place.
+    const std::vector<D> anonymous = { { true, false, 900'000 }, { true, false, 4'500'000 }, { false, false, 6'000'000 } };
+    CHECK(AddressBarReader::PageDocumentOrder(anonymous) == std::vector<size_t>{ 1 });
+    // A matching document that is off screen is not the page either; nothing on screen: nothing to read.
+    CHECK(AddressBarReader::PageDocumentOrder({ { false, true, 4'500'000 }, { true, false, 0 } }).empty());
+    CHECK(AddressBarReader::PageDocumentOrder({}).empty());
+}
+
+TEST(Web, UrlHostIgnoresSchemeCasePortUserinfoAndWww)
+{
+    CHECK(AddressBarReader::UrlHost(L"https://www.Example.com:8443/a/b?q=1#top") == L"example.com");
+    CHECK(AddressBarReader::UrlHost(L"HTTP://user:pw@Docs.Contoso.com/x") == L"docs.contoso.com");
+    CHECK(AddressBarReader::UrlHost(L"https://example.org") == L"example.org");
+    CHECK(AddressBarReader::UrlHost(L"https://example.org?x=1") == L"example.org");
+    CHECK(AddressBarReader::UrlHost(L"http://[::1]:8080/") == L"[::1]");
+    CHECK(AddressBarReader::UrlHost(L"about:blank").empty());
+    CHECK(AddressBarReader::UrlHost(L"file:///C:/notes.txt").empty());
+    CHECK(AddressBarReader::UrlHost(L"edge://settings").empty());
+    CHECK(AddressBarReader::UrlHost(L"").empty());
+    CHECK(AddressBarReader::BareHost(L"WWW.Example.com") == L"example.com");
+    CHECK(AddressBarReader::BareHost(L"wwwexample.com") == L"wwwexample.com");
 }

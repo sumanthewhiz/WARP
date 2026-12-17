@@ -1,48 +1,58 @@
 {
   "_comment": [
-    "Model inputs for the WARP build (gap analysis SEC-2). scripts/fetch_models.ps1 downloads every",
-    "file from https://huggingface.co/<repo>/resolve/<commit>/<path> (immutable) and verifies it:",
-    "against 'sha256' when pinned, otherwise against the hashes Hugging Face publishes for that commit.",
-    "A 'revision' that is a branch name and empty 'sha256' values are UNPINNED: CI warns, and",
-    "-RequirePinned (release builds) fails. Refresh the pins with:",
-    "    pwsh scripts/fetch_models.ps1 -UpdateLock"
+    "Inputs WARP downloads at build time (never committed). scripts/fetch_models.ps1 downloads and",
+    "verifies every file against the pinned size and SHA-256 below; any mismatch fails the build.",
+    "  models   - Qwen3.5 GGUF weights + vision projectors from immutable Hugging Face commits",
+    "             (https://huggingface.co/<repo>/resolve/<revision>/<path>).",
+    "  runtimes - the official llama.cpp Windows CPU release zips; only the DLLs WARP loads are extracted.",
+    "To move to a new upstream revision, edit 'revision'/'url', clear the hashes and run",
+    "    pwsh scripts/fetch_models.ps1 -UpdateLock",
+    "which records the new values (review the diff before committing)."
   ],
   "models": [
     {
-      "name": "granite",
-      "repo": "onnx-community/granite-embedding-small-english-r2-ONNX",
-      "revision": "1dc7835ba0cb9c76a3618d0bf0c427c97671b3c8",
+      "name": "qwen3.5-2b",
+      "repo": "unsloth/Qwen3.5-2B-GGUF",
+      "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
       "license": "Apache-2.0",
-      "dest": "models/granite",
+      "dest": "models/qwen3.5-2b",
       "files": [
-        { "path": "onnx/model_quantized.onnx", "dest": "model_quantized.onnx", "sha256": "a3fad524afc3f060216a8ddbb1ac89c9b6498fba8995b5718bde879076a2e9ba" },
-        { "path": "onnx/model_quantized.onnx_data", "dest": "model_quantized.onnx_data", "sha256": "1f4cf47e4adec7f7ae09db03d071ba8667e07f9a4203142c7efa8d37fe453597" }
+        { "path": "Qwen3.5-2B-Q4_K_M.gguf", "dest": "Qwen3.5-2B-Q4_K_M.gguf", "size": 1280835840, "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223" },
+        { "path": "mmproj-F16.gguf", "dest": "mmproj-F16.gguf", "size": 668227264, "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7" }
       ]
     },
     {
-      "name": "granite-tokenizer",
-      "repo": "ibm-granite/granite-embedding-small-english-r2",
-      "revision": "2ab6fa8ea2d674564defd37171ae19079b864b33",
+      "name": "qwen3.5-0.8b",
+      "repo": "unsloth/Qwen3.5-0.8B-GGUF",
+      "revision": "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
       "license": "Apache-2.0",
-      "dest": "models/granite",
+      "dest": "models/qwen3.5-0.8b",
       "files": [
-        { "path": "tokenizer.json", "dest": "tokenizer.json", "sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30" }
+        { "path": "Qwen3.5-0.8B-Q4_K_M.gguf", "dest": "Qwen3.5-0.8B-Q4_K_M.gguf", "size": 532517120, "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517" },
+        { "path": "mmproj-F16.gguf", "dest": "mmproj-F16.gguf", "size": 204987232, "sha256": "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453" }
       ]
+    }
+  ],
+  "runtimes": [
+    {
+      "name": "llama.cpp-ARM64",
+      "platform": "ARM64",
+      "version": "b13408",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13408/llama-b13408-bin-win-cpu-arm64.zip",
+      "sha256": "096473564a303482dc3378ab93b42ef4861f794cd2d7f2ddea3f229e89cdc9d9",
+      "license": "MIT (llama.cpp, ggml); Apache-2.0 WITH LLVM-exception (libomp)",
+      "dest": "runtime/llama/ARM64",
+      "extract": [ "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu*.dll", "libomp.dll", "LICENSE-LLVM-OpenMP" ]
     },
     {
-      "name": "qwen",
-      "repo": "xiaoyao9184/Qwen3-0.6B-onnx-genai",
-      "revision": "dfaa6540d16eb3e12eeac660ac80cf69cd5e282d",
-      "license": "Apache-2.0",
-      "dest": "models/qwen",
-      "files": [
-        { "path": "cpu_and_mobile/cpu-int4-rtn-block-32-acc-level-4/chat_template.jinja", "dest": "chat_template.jinja", "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8" },
-        { "path": "cpu_and_mobile/cpu-int4-rtn-block-32-acc-level-4/genai_config.json", "dest": "genai_config.json", "sha256": "67348085a5b994a6b6d94e56e395e675d8ef4732c3c46ff75de30a541489fd3f" },
-        { "path": "cpu_and_mobile/cpu-int4-rtn-block-32-acc-level-4/model.onnx", "dest": "model.onnx", "sha256": "b52cfcd91e6ed3caa34c670d4831d96cda3da5eb07ef95bc8ba06547b4f3b86f" },
-        { "path": "cpu_and_mobile/cpu-int4-rtn-block-32-acc-level-4/model.onnx.data", "dest": "model.onnx.data", "sha256": "8539cf4fbc3b5b331fd78ca8cd5b025ce537dfc2f993451f5c474b2f9fb7cd6c" },
-        { "path": "cpu_and_mobile/cpu-int4-rtn-block-32-acc-level-4/tokenizer.json", "dest": "tokenizer.json", "sha256": "be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506" },
-        { "path": "cpu_and_mobile/cpu-int4-rtn-block-32-acc-level-4/tokenizer_config.json", "dest": "tokenizer_config.json", "sha256": "cdb13a71c5f262ebf0267af34fc287d91311d12d8c8b92e2b44081cd8c12aded" }
-      ]
+      "name": "llama.cpp-x64",
+      "platform": "x64",
+      "version": "b13408",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13408/llama-b13408-bin-win-cpu-x64.zip",
+      "sha256": "e5b58f6bf608aba20322489b706bd32138be3e5a5dcdc582690d4431828f1687",
+      "license": "MIT (llama.cpp, ggml); Apache-2.0 WITH LLVM-exception (libomp)",
+      "dest": "runtime/llama/x64",
+      "extract": [ "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu*.dll", "libomp.dll", "LICENSE-LLVM-OpenMP" ]
     }
   ]
 }

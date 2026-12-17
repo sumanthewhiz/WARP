@@ -23,6 +23,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <vector>
 
 class AddressBarReader
 {
@@ -58,6 +59,15 @@ public:
     // for an omnibox ("OmniboxViewViews") or a Gecko urlbar ("urlbar-input").
     Result Probe(HWND root, const std::atomic<bool>* cancel);
 
+    // Visible text of the web page shown in `root` (at most maxChars). Browsers expose more documents than the
+    // tab (side panels, frames, hidden and prerendered web views), so every document of the window is found
+    // in one request and the page is chosen with PageDocumentOrder: on-screen documents whose URL (their UIA
+    // value) has pageHost, else only the largest on-screen document. Its TextPattern is read, else the names
+    // of its text elements (bounded walk). `detail` (optional) receives a structural note for the log -
+    // counts and steps, never text or URLs. The text is never persisted by WARP.
+    Status ReadPageText(HWND root, size_t maxChars, const std::atomic<bool>* cancel, std::wstring& text,
+                        const std::wstring& pageHost = std::wstring(), std::string* detail = nullptr);
+
     void Forget(HWND root);
     void ForgetDeadWindows();
 
@@ -65,6 +75,21 @@ public:
     static bool IsPrivateMarkerName(const std::wstring& name);              // "Incognito", "Incognito (2)", "InPrivate", ...
     static bool IsPrivateMarkerToken(const std::wstring& automationIdOrClass);
     static bool RootNameMarksPrivate(const std::wstring& windowName);       // "... (Incognito)", "[InPrivate]", "... Private Browsing"
+
+    struct PageDocument
+    {
+        bool      onScreen = false;     // not offscreen and inside the window
+        bool      hostMatch = false;    // its URL has the page's host
+        long long area = 0;             // pixels inside the window
+    };
+    // Indexes of the documents to try, best first: the on-screen documents that match the page's host,
+    // largest first; when none matches, only the largest on-screen document (never a side panel or a
+    // hidden view in its place). Empty when no document is on screen.
+    static std::vector<size_t> PageDocumentOrder(const std::vector<PageDocument>& documents);
+    // Lowercased host of an http(s) URL without port, userinfo and a leading "www."; empty for other URLs.
+    static std::wstring UrlHost(const std::wstring& url);
+    // Lowercased host without a leading "www." (to compare with UrlHost).
+    static std::wstring BareHost(const std::wstring& host);
 
 private:
     struct Impl;

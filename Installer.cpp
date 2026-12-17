@@ -248,9 +248,12 @@ namespace
         return okAll;
     }
 
-    // Copies exactly the WARP package (the running exe, the ONNX Runtime DLLs, the shipped
-    // documents and the models\ and licenses\ folders) - never whatever else shares the folder the
-    // exe was started from (e.g. Downloads).
+    // Copies exactly the WARP package (the running exe, the llama.cpp runtime and the C++ runtime
+    // DLLs, the shipped documents and the models\ and licenses\ folders) - never whatever else shares
+    // the folder the exe was started from (e.g. Downloads). Files of earlier WARP versions that are
+    // no longer part of the package are removed from the installation.
+    bool DeleteDirRecursive(const std::wstring& dir, bool scheduleOnFailure);
+
     bool CopyPayload(const std::wstring& srcDir, const std::wstring& dstDir, const std::wstring& exeName, std::wstring& err)
     {
         if (!CreateDirectoryW(dstDir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
@@ -259,9 +262,15 @@ namespace
             return false;
         }
         const wchar_t* const kFiles[] = {
-            L"onnxruntime.dll", L"onnxruntime-genai.dll", L"NOTICE.md", L"API.md", L"SCHEMA.md", L"WARP - Readme.txt", L"SHA256SUMS.txt",
+            L"llama.dll", L"mtmd.dll", L"ggml.dll", L"ggml-base.dll", L"libomp.dll",
+            L"msvcp140.dll", L"vcruntime140.dll", L"vcruntime140_1.dll",
+            L"NOTICE.md", L"README.md", L"ARCHITECTURE.md", L"API.md", L"SCHEMA.md", L"WARP - Readme.txt", L"SHA256SUMS.txt",
         };
+        const wchar_t* const kPatterns[] = { L"ggml-cpu*.dll" };        // CPU back ends (x64 ships one per ISA level)
         const wchar_t* const kDirs[] = { L"models", L"licenses" };
+        // Shipped by WARP 6 and earlier (ONNX Runtime embedding + GenAI models); not used any more.
+        const wchar_t* const kObsoleteFiles[] = { L"onnxruntime.dll", L"onnxruntime-genai.dll", L"onnxruntime_providers_shared.dll" };
+        const wchar_t* const kObsoleteDirs[] = { L"models\\granite", L"models\\qwen3-0.6b", L"models\\granite-tokenizer" };
 
         bool ok = true;
         auto copyFile = [&](const std::wstring& name, bool required)
@@ -286,6 +295,29 @@ namespace
         };
         copyFile(exeName, true);
         for (const wchar_t* f : kFiles) copyFile(f, false);
+        for (const wchar_t* pattern : kPatterns)
+        {
+            WIN32_FIND_DATAW fd;
+            HANDLE h = FindFirstFileW((srcDir + L"\\" + pattern).c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            do
+            {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) copyFile(fd.cFileName, false);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        // The destination is admin-only (Program Files), so removing stale files there is safe.
+        for (const wchar_t* f : kObsoleteFiles)
+        {
+            const std::wstring d = dstDir + L"\\" + f;
+            if (GetFileAttributesW(d.c_str()) != INVALID_FILE_ATTRIBUTES && !DeleteFileW(d.c_str()))
+                MoveFileExW(d.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
+        for (const wchar_t* dname : kObsoleteDirs)
+        {
+            const std::wstring d = dstDir + L"\\" + dname;
+            if (GetFileAttributesW(d.c_str()) != INVALID_FILE_ATTRIBUTES) DeleteDirRecursive(d, true);
+        }
         for (const wchar_t* dname : kDirs)
         {
             const std::wstring s = srcDir + L"\\" + dname;
@@ -689,6 +721,14 @@ Installer::Result Installer::Uninstall(bool removeFiles, bool removeData)
         std::wstring la = KnownFolder(FOLDERID_LocalAppData);
         if (!la.empty())
             DeleteDirRecursive(la + L"\\WARP", true);
+        // Worker TEMP under LocalLow is writable at low integrity: never recurse into it from this elevated
+        // process (a planted link could redirect the delete) - only remove the folders when they are empty.
+        std::wstring low = KnownFolder(FOLDERID_LocalAppDataLow);
+        if (!low.empty())
+        {
+            RemoveDirectoryW((low + L"\\WARP\\worker-tmp").c_str());
+            RemoveDirectoryW((low + L"\\WARP").c_str());
+        }
     }
 
     return Ok(L"WARP uninstalled." + note);

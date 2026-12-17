@@ -1,18 +1,20 @@
 #pragma once
-// ActivityStore — persistence layer for WARP.
+// ActivityStore - persistence layer for WARP (schema v6).
 //
-// Design (replaces the old ActivityDatabase, see gap-analysis BUG-1/DATA-5/DATA-6/PRIV-4/RANK-4):
-//   * ONE writer thread owns the writer connection. Producers never touch SQLite: they
-//     enqueue typed records (bounded queue, never blocks the caller). The writer batches
-//     jobs into BEGIN IMMEDIATE ... COMMIT transactions with cached prepared statements and
-//     invokes registered IWriterSink objects (EntityStore, HistoryEngine) inside the same
-//     transaction, so raw rows and derived state commit atomically and in order.
-//   * Reads use a small pool of separate connections (WAL => readers never block the writer).
-//   * Schema is versioned (PRAGMA user_version) with ordered, transactional migrations;
-//     PRAGMA quick_check runs at open and a corrupt file is quarantined and recreated.
-//   * A global, monotonic change sequence (change_seq) drives the consumer change feed.
-//   * Retention, scoped purge and secure clear (secure_delete + WAL truncate + VACUUM) run
-//     on the writer thread, so they can never race with in-flight inserts.
+//   * ONE writer thread owns the writer connection. Producers never touch SQLite: they enqueue typed
+//     records (bounded queue, never blocks the caller). The writer batches jobs into
+//     BEGIN IMMEDIATE ... COMMIT transactions with cached prepared statements, one SAVEPOINT per job,
+//     and calls registered IWriterSink objects inside the same transaction.
+//   * Reads use a small pool of read-only connections (WAL: readers never block the writer).
+//   * Every activity row is linked to the SUBJECT it is about (a document, image, app or web page)
+//     and to the subject summary that was current for it. Subjects, their summary versions and the
+//     windowed context summaries live in the same database (SummaryStore.cpp).
+//   * Schema v6 is created fresh. A database from an older WARP is archived next to the new file
+//     (warp.db.v<N>-<time>) and never migrated. PRAGMA quick_check runs at open; a corrupt file is
+//     quarantined and recreated.
+//   * Retention, scoped purge and secure clear (secure_delete + WAL truncate + VACUUM) run on the
+//     writer thread, so they can never race with in-flight inserts. Purge floors make sure that
+//     records reported later about purged time or purged items are never stored again.
 
 #include <windows.h>
 #include <string>
@@ -38,6 +40,20 @@ static const uint32_t EVENT_TYPE_APP_LAUNCH = 0x02;
 static const uint32_t EVENT_TYPE_BROWSING   = 0x04;
 static const uint32_t EVENT_TYPE_APP_FOCUS  = 0x08;
 static const uint32_t EVENT_TYPE_ALL        = 0x0F;
+
+constexpr int kStoreSchemaVersion = 6;
+
+// Subject kinds (bit flags for filters).
+enum SubjectKindFlag : uint32_t
+{
+    SUBJECT_DOCUMENT = 0x01,
+    SUBJECT_IMAGE    = 0x02,
+    SUBJECT_APP      = 0x04,
+    SUBJECT_WEB      = 0x08,
+    SUBJECT_ALL      = 0x0F,
+};
+uint32_t SubjectKindBit(const std::string& kind);   // "document" -> SUBJECT_DOCUMENT; 0 if unknown
+const char* SubjectKindName(uint32_t bit);
 
 // ---------------- Read-side rows ----------------
 struct FileActivity
@@ -84,7 +100,7 @@ struct BrowsingActivity
     std::wstring docId;
     std::string  entityKey;
     int          dwellSecs = 0;     // dwell of the PREVIOUS page shown in the same window (windowId)
-    int64_t      windowId = 0;      // browser top-level window (0 = unknown / legacy row)
+    int64_t      windowId = 0;      // browser top-level window (0 = unknown)
     double       confidence = 1.0;
 };
 
@@ -93,23 +109,23 @@ struct AppFocusActivity
     ObservationEvidence evidence;
     int64_t startMs = 0, endMs = 0;
     int64_t      id = 0;
-    int64_t      timestampUtc = 0;  // legacy: session END (seconds)
+    int64_t      timestampUtc = 0;  // session END (seconds)
     int64_t      startTs = 0;       // session start (seconds)
     int64_t      endTs = 0;         // session end (seconds)
     std::wstring exeName;
     std::wstring exePath;
     std::wstring windowTitle;
     std::wstring aumid;
-    int          durationSecs = 0;  // wall-clock length (legacy field)
+    int          durationSecs = 0;  // wall-clock length
     int          activeSecs = -1;   // interaction-active; -1 = unknown, never wall time
     int          passiveSecs = -1;  // device-wide passive presence, not proven document attention
     int          idleSecs = -1;
     int          unknownSecs = 0;
-    std::string  attentionStatus;  // measured | unknown | legacy_combined
+    std::string  attentionStatus;   // measured | unknown
     std::string  docKey;            // resolved document/URL entity key ("" if unresolved)
     std::wstring docDisplay;
     std::string  docType;           // file | url | webdoc | ""
-    std::string  docResolution;     // unresolved | ambiguous | filename_candidate | browser_window
+    std::string  docResolution;     // unresolved | ambiguous | filename_candidate | browser_window | ...
     double       confidence = 1.0;
 };
 
@@ -191,13 +207,143 @@ struct PresenceRecord { int64_t startMs = 0; int64_t endMs = 0; std::string stat
 struct ClipboardRecord { int64_t eventMs = 0; std::wstring ownerExe; std::wstring formats; };
 struct PrintRecord { int64_t eventMs = 0; std::wstring document; std::wstring printer; DWORD pages = 0; };
 
+// ---------------- Subjects and summaries ----------------
+// What an activity record is about. Computed by the writer for every stored activity row.
+struct SubjectRef
+{
+    std::string  key;               // document/image: file key; app: app key; web: page key
+    std::string  kind;              // document | image | app | web ("" = no subject)
+    std::wstring display;           // file name, app name or page title
+    std::wstring locator;           // path, exe path or canonical URL
+    std::wstring host;              // web pages: lowercase host
+    std::wstring aumid;             // apps
+};
+
+// Delivered to sinks (writer thread) after an activity row was stored and linked to its subject.
+struct SubjectSignal
+{
+    enum Kind { Open, Edit, Focus, Launch, Visit, Other };
+    Kind         signal = Other;
+    int64_t      subjectId = 0;
+    SubjectRef   subject;
+    int64_t      eventMs = 0;
+    int          activeSecs = 0;    // focus sessions
+    bool         qualified = false; // explicit open / attributed edit / resolved focus with activity
+    bool         created = false;   // first time this subject was seen
+    int64_t      currentSummaryId = 0;
+    std::string  state;             // subject state before this signal
+    std::wstring app;               // exe path of the app involved, if any
+};
+
+struct SubjectInfo
+{
+    int64_t      id = 0;
+    std::string  key, kind;
+    std::wstring display, locator, host, aumid;
+    int64_t      firstMs = 0, lastMs = 0;
+    std::string  state;             // pending | ready | failed | unsupported | skipped
+    std::string  stateDetail;
+    int          attempts = 0;
+    int64_t      nextAttemptMs = 0;
+    std::string  fingerprint;       // version identity summarized by the current summary
+    int64_t      changeSeq = 0;
+    // Current summary (summaryId == 0: none yet)
+    int64_t      summaryId = 0;
+    std::string  brief, detailed, method, source, model, contentHash;
+    int64_t      summaryCreatedMs = 0;
+    int64_t      summaryTriggerMs = 0;
+    bool         truncated = false;
+};
+
+struct SummaryWrite
+{
+    std::string  subjectKey;
+    int64_t      subjectId = 0;     // the subject row the work was started for (0 = look up by key)
+    std::string  fingerprint;       // input version identity (size:mtime, page hash, app version, ...)
+    std::string  contentHash;       // SHA-256 of the normalized model input
+    std::string  brief, detailed;
+    std::string  method;            // model | catalog | metadata | extractive
+    std::string  source;            // ifilter | ooxml | plaintext | wic | uia | title | catalog | version_info
+    std::string  model;
+    int          promptVersion = 0;
+    int64_t      inputChars = 0;
+    bool         truncated = false;
+    int64_t      triggerMs = 0;
+    int64_t      durationMs = 0;
+    std::string  statsJson;         // tokens / timings (JSON object text)
+    std::string  stateDetail;       // e.g. "metadata only: password protected"
+    // >= 0: applied only while the subject's current summary is still this one (0 = none yet). Fallback and
+    // catalog writes are decided on the state the engine read; writes are queued, so a summary written in
+    // the meantime (e.g. the model's) must never be superseded by such a decision. -1: unconditional.
+    int64_t      expectedSummaryId = -1;
+};
+
+struct SubjectStateWrite
+{
+    std::string  subjectKey;
+    int64_t      subjectId = 0;
+    std::string  state;             // pending | failed | unsupported | skipped
+    std::string  detail;
+    int64_t      nextAttemptMs = 0;
+    bool         countAttempt = false;
+    bool         resetAttempts = false;
+    std::string  fingerprint;       // optional: record the version just checked (no change)
+};
+
+// One subject's engagement inside a time window (context summaries).
+struct WindowSubject
+{
+    SubjectInfo  subject;
+    int          activeSecs = 0;
+    int          opens = 0, edits = 0, visits = 0, launches = 0, sessions = 0;
+    int          dwellSecs = 0;
+    int64_t      lastMs = 0;
+    std::wstring app;               // most used app for it (documents / pages)
+    double       score = 0;
+};
+
+// One row of the unified activity timeline (QueryActivity), joined with its subject and the
+// summary version linked to the row.
+struct ActivityItem
+{
+    std::string  type;              // file | launch | browse | focus
+    int64_t      id = 0;
+    int64_t      startMs = 0, endMs = 0;
+    std::string  action;            // OPEN, MODIFY, ... | launch | visit | focus
+    std::wstring app;               // exe name / browser
+    std::wstring title;             // window title / page title
+    std::wstring path;              // file path / URL
+    int          activeSecs = -1;
+    int64_t      subjectId = 0;
+    std::string  subjectKey, subjectKind, subjectState;
+    std::wstring subjectDisplay, subjectLocator;
+    int64_t      summaryId = 0;     // version linked to this row (0 = none yet)
+    std::string  brief, detailed, method;
+};
+
+struct ContextSummaryRow
+{
+    int64_t      id = 0;
+    int64_t      startMs = 0, endMs = 0;
+    std::string  scope;             // "all" or comma-joined kinds
+    std::string  kind;              // window | hourly
+    std::string  signature;
+    std::string  brief, detailed;
+    std::string  method;            // model | extractive | mixed
+    std::string  model;
+    int          promptVersion = 0;
+    int          itemCount = 0;
+    std::string  itemsJson;
+    int64_t      createdMs = 0, durationMs = 0;
+    std::vector<int64_t> subjectIds;
+};
+
 // ---------------- Writer plumbing ----------------
 class WriterContext
 {
 public:
     sqlite3* db = nullptr;
     int64_t  nowMs = 0;                       // batch timestamp
-    bool     ftsAvailable = false;            // activity_fts exists (SQLite built with FTS5)
     sqlite3_stmt* Stmt(const char* sql);      // cached per SQL text (pointer identity)
     int64_t NextChangeSeq();
     int64_t CurrentChangeSeq() const;
@@ -211,15 +357,13 @@ class IWriterSink
 {
 public:
     virtual ~IWriterSink() = default;
-    virtual void OnFileEvent(WriterContext&, const FileEventRecord&) {}
-    virtual void OnLaunchEvent(WriterContext&, const LaunchEventRecord&) {}
-    virtual void OnBrowseEvent(WriterContext&, const BrowseEventRecord&) {}
-    virtual void OnFocusEvent(WriterContext&, const FocusEventRecord&) {}
-    virtual void OnPresence(WriterContext&, const PresenceRecord&) {}
-    virtual void OnMaintenance(WriterContext&, int64_t /*nowUtc*/) {}
+    // Writer thread, AFTER the transaction that stored the row committed - the subject is visible to
+    // readers - and never for work that was rolled back. Must not block.
+    virtual void OnSubjectSignal(WriterContext&, const SubjectSignal&) {}
+    // The next three run inside the transaction of the job that causes them.
     virtual void OnClearAll(WriterContext&) {}
-    virtual void OnRollback(WriterContext&) {}   // a batch or a failed job was rolled back: drop write-through caches
-    virtual void OnEntityRemoved(WriterContext&, const std::string& /*entityKey*/) {}   // purge / retention eviction
+    virtual void OnPurge(WriterContext&) {}       // any purge: in-memory state about purged items must go
+    virtual void OnRollback(WriterContext&) {}    // a batch or a failed job was rolled back
 };
 
 class ActivityStore
@@ -228,14 +372,16 @@ public:
     ActivityStore();
     ~ActivityStore();
 
-    // Opens (creating if needed), integrity-checks, migrates, opens the read pool and starts the writer.
+    // Opens (creating if needed), integrity-checks, creates the schema, opens the read pool and
+    // starts the writer.
     bool Open(const std::wstring& dbPath);
     void Close();                              // drains (bounded), stops writer, closes connections
     bool IsOpen() const { return m_open.load(); }
     std::wstring Path() const { return m_path; }
+    std::wstring ArchivedPath() const { return m_archivedPath; }   // older-schema database moved aside, if any
 
     void AddSink(IWriterSink* sink);           // call before Open
-    void SetRetention(int rawDays, int entityDays);
+    void SetRetention(int rawDays, int summaryDays);
 
     // ---- async writes: never block; return false if dropped (queue full / closed) ----
     bool RecordFile(FileEventRecord r);
@@ -265,7 +411,6 @@ public:
     };
     EvidenceSet ReadEvidence(int64_t startMs, int64_t endMs, int64_t asOfMs = 0, int limitPerType = 20000, bool searchOnly = false);
     static std::string EvidenceJson(const EvidenceSet& evidence, int limitPerType = 256);
-    std::vector<ArtifactAlias> ResolveFileIdentity(const std::string& key, int64_t atMs, int limit = 100);
 
     using WriteJob = std::function<void(WriterContext&)>;
     bool Enqueue(WriteJob job, bool critical = false);
@@ -296,13 +441,39 @@ public:
     std::vector<BrowsingActivity>  QueryBrowsing(int64_t startUtc, int64_t endUtc, int limit = 0, int64_t beforeId = 0, double minConfidence = 0.0, sqlite3* snapshot = nullptr, int64_t asOfMs = INT64_MAX);
     // Focus sessions OVERLAPPING [startUtc, endUtc] (by start/end), newest first.
     std::vector<AppFocusActivity>  QueryFocus(int64_t startUtc, int64_t endUtc, int limit = 0, int64_t beforeId = 0, double minConfidence = 0.0, sqlite3* snapshot = nullptr, int64_t asOfMs = INT64_MAX);
-
-    // Legacy convenience (now = end of window).
-    std::vector<FileActivity>      QueryFilesCustomSeconds(int64_t seconds);
-    std::vector<AppLaunchActivity> QueryAppLaunchesCustomSeconds(int64_t seconds);
-    std::vector<BrowsingActivity>  QueryBrowsingCustomSeconds(int64_t seconds);
-    std::vector<AppFocusActivity>  QueryAppFocusCustomSeconds(int64_t seconds);
     static int64_t WindowToSeconds(TimeWindow w);
+
+    // ---- subjects and summaries (SummaryStore.cpp) ----
+    // Subject classification shared by the writer, the summary engine and the API.
+    static SubjectRef SubjectForFile(const std::wstring& path, bool isDir);
+    static SubjectRef SubjectForApp(const std::wstring& exePath, const std::wstring& aumid, const std::wstring& exeName);
+    static SubjectRef SubjectForPage(const std::wstring& url, const std::wstring& docId, const std::wstring& title, const std::wstring& host);
+
+    bool GetSubject(const std::string& key, SubjectInfo& out);
+    bool GetSubjectById(int64_t id, SubjectInfo& out);
+    std::vector<SubjectInfo> GetSubjects(const std::vector<std::string>& keys);
+    // Subjects still waiting for a summary, newest activity first (engine recovery after restart).
+    std::vector<SubjectInfo> PendingSubjects(int64_t sinceMs, int64_t nowMs, int limit);
+    // Full-text search over subject names and summaries (BM25 order).
+    std::vector<SubjectInfo> SearchSubjects(const std::string& query, uint32_t kinds, int limit);
+    // Engagement per subject inside [startMs, endMs], most significant first.
+    std::vector<WindowSubject> WindowSubjects(int64_t startMs, int64_t endMs, uint32_t kinds, int limit);
+    // Unified timeline (newest first) of stored activity rows that have a subject of one of `kinds`.
+    // Cursor: rows strictly older than (beforeMs, beforeType, beforeId).
+    std::vector<ActivityItem> QueryActivity(int64_t startMs, int64_t endMs, uint32_t kinds, int limit,
+                                            int64_t beforeMs = 0, const std::string& beforeType = std::string(), int64_t beforeId = 0);
+    // Summary rows by id (current or historical versions).
+    std::vector<SubjectInfo> SummariesById(const std::vector<int64_t>& summaryIds);
+
+    bool WriteSummary(const SummaryWrite& s);           // async; links activity rows and updates search
+    bool WriteSubjectState(const SubjectStateWrite& s); // async
+
+    bool FindContextSummary(const std::string& scope, const std::string& signature, ContextSummaryRow& out);
+    bool GetContextSummaryById(int64_t id, ContextSummaryRow& out);
+    std::vector<ContextSummaryRow> ListContextSummaries(int64_t startMs, int64_t endMs, const std::string& kind, int limit);
+    bool HasContextSummary(const std::string& kind, const std::string& scope, int64_t startMs, int64_t endMs);
+    // Synchronous (the engine waits for it so API callers can read the row immediately). Returns the row id.
+    int64_t WriteContextSummary(const ContextSummaryRow& row, DWORD timeoutMs = 10000);
 
     // ---- maintenance & privacy ----
     bool ScheduleMaintenance();                       // retention + checkpoint + incremental vacuum (async)
@@ -311,26 +482,19 @@ public:
     {
         int64_t      startUtc = 0;                    // 0 = unbounded
         int64_t      endUtc   = 0;                    // 0 = unbounded
-        std::string  entityKey;                       // purge one entity everywhere
+        std::string  entityKey;                       // purge one item (file, app, page) everywhere
         std::wstring domain;                          // purge a web host (and subdomains)
         std::wstring pathPrefix;                      // purge files under a folder
     };
     bool Purge(const PurgeSpec& spec, int64_t& rowsDeleted, DWORD timeoutMs = 120000);
+    // Generation that changes with every purge / clear: work started before may describe deleted data.
+    uint64_t PurgeGeneration() const { return m_purgeGeneration.load(); }
 
     // ---- change feed ----
     int64_t CurrentChangeSeq() const { return m_committedSeq.load(); }
     int64_t ResetSeq() const { return m_resetSeq.load(); }
     uint64_t EvidenceEpoch() const { return m_evidenceEpoch.load(); }
     bool    WaitForChange(int64_t afterSeq, DWORD timeoutMs);   // true if CurrentChangeSeq() > afterSeq
-
-    // Writer-thread only: delete an inference entity, emit a tombstone into the change feed and
-    // evict it from every sink cache. Used by sinks for deletes/renames.
-    void Tombstone(WriterContext& w, const std::string& entityKey, const std::string& entityType, const char* reason);
-
-    // Writer-thread only (sinks): true when a purged or cleared time range lies between t0 and t1 (UTC seconds: the
-    // end of earlier activity and the start of later activity), so activity on both sides of it must not be joined
-    // into one work session.
-    bool PurgedBetween(int64_t t0, int64_t t1) const;
 
     // ---- meta key/value ----
     bool GetMeta(const std::string& key, std::string& value);
@@ -345,13 +509,17 @@ public:
         int      schemaVersion = 0;
         std::string integrity;      // "ok", "recovered", or error text
         int64_t  changeSeq = 0, resetSeq = 0;
-        int      rawRetentionDays = 30, entityRetentionDays = 395;
+        int      rawRetentionDays = 30, summaryRetentionDays = 395;
+        int64_t  subjects = 0, summaries = 0, contextSummaries = 0;
     };
     Stats GetStats() const;
+    // Counts subjects / summaries / context summaries (read connection).
+    void CountSummaries(int64_t& subjects, int64_t& summaries, int64_t& contextSummaries);
 
 private:
 #ifdef WARP_UNIT_TESTS
     friend struct EvidenceReadTestAccess;
+    friend struct StoreTestAccess;
     std::function<void()> m_evidenceReadBarrier;
 #endif
     struct Job
@@ -366,10 +534,8 @@ private:
 
     bool OpenConnection(sqlite3** db, bool writer);
     bool CheckIntegrityOrQuarantine();
-    bool Migrate();
-    bool MigrateV3();
-    bool MigrateV4();
-    bool MigrateV5();
+    bool PrepareSchema();                                // create v6 or archive an older database
+    bool CreateSchema();
     bool EvidenceExists(WriterContext& w, const ObservationEvidence& e);
     void PersistEvidence(WriterContext& w, const char* kind, int64_t rowId, int64_t eventMs, const ObservationEvidence& e);
     void PersistEpisode(WriterContext& w, const EpisodeRecord& r, int64_t rowId = 0);
@@ -379,7 +545,6 @@ private:
     void ResolveArtifact(WriterContext& w, FileEventRecord& r);
     void PruneEvidence(WriterContext& w);
     void PurgeEvidence(WriterContext& w, const PurgeSpec& spec);
-    bool RekeyWebIdentities();
     void WriterLoop();
     void RunBatch(std::vector<Job>& batch);
     void ReleaseReader(sqlite3* db);
@@ -388,15 +553,17 @@ private:
     void DoMaintenance(WriterContext& w);
     void DoClearAll(WriterContext& w);
     int64_t DoPurge(WriterContext& w, const PurgeSpec& spec);
-    // Daily-rollup totals of one entity, with engagement re-derived from them (days < 0: unreadable).
-    struct RollupSummary { double opens = 0, edits = 0, active = 0, s = 0, l = 0; int days = 0; int64_t lastDay = 0; };
-    RollupSummary SummarizeRollups(WriterContext& w, const std::string& key, const std::string& type);
-    // Time-range purge: scales an entity's totals and engagement down to the evidence that remains
-    // (`before` = its rollups before the purge); false => no evidence remains.
-    bool RecomputeEntityAfterPurge(WriterContext& w, const std::string& key, const std::string& type, int64_t a, int64_t b,
-                                   const RollupSummary& before);
-    // Re-derives work threads that held purged items or purged time; returns the number deleted.
-    int64_t ScrubThreadsAfterPurge(WriterContext& w, std::vector<int64_t> threadIds);
+
+    // ---- subject plumbing (writer thread; SummaryStore.cpp) ----
+    // Inserts or refreshes the subject row; returns its id and the current summary id (0 = none).
+    int64_t UpsertSubject(WriterContext& w, const SubjectRef& s, int64_t eventMs, int64_t& summaryId, bool& created, std::string& state);
+    void SignalSubject(WriterContext& w, SubjectSignal signal);
+    void DoWriteSummary(WriterContext& w, const SummaryWrite& s);
+    void DoWriteSubjectState(WriterContext& w, const SubjectStateWrite& s);
+    void DeleteSubjects(WriterContext& w, const std::string& whereSql, const std::vector<std::string>& args);
+    void DeleteOrphanSubjects(WriterContext& w, int64_t olderThanMs);
+    void PurgeSummaries(WriterContext& w, const PurgeSpec& spec);
+    void SummaryMaintenance(WriterContext& w);
 
     // What purges and clears deleted, so records reported LATER about that time or those items are not stored
     // again: Office MRU / Recent-items polls, held safe-saves, a focus session or presence interval that was
@@ -416,6 +583,8 @@ private:
     std::vector<std::pair<int64_t, int64_t>> UnpurgedParts(int64_t startMs, int64_t endMs, const RecordIds& ids) const;
 
     std::wstring             m_path;
+    std::wstring             m_archivedPath;
+    bool                     m_ftsAvailable = false;   // summary_fts exists (SQLite built with FTS5)
     sqlite3*                 m_wdb = nullptr;
     std::vector<sqlite3*>    m_readers;          // pool
     std::vector<sqlite3*>    m_freeReaders;
@@ -423,6 +592,8 @@ private:
     std::condition_variable  m_readCv;
 
     std::vector<IWriterSink*> m_sinks;
+    std::vector<SubjectSignal> m_jobSignals;     // signals of the running write job (writer thread)
+    std::vector<SubjectSignal> m_batchSignals;   // signals of released jobs in the open transaction
     std::thread              m_writer;
     mutable std::mutex       m_qMtx;
     std::condition_variable  m_qCv;
@@ -436,12 +607,14 @@ private:
     std::atomic<int64_t>     m_committedSeq{ 0 };
     std::atomic<int64_t>     m_resetSeq{ 0 };
     std::atomic<uint64_t>    m_evidenceEpoch{ 0 };
-    bool                    m_evidenceDirty = false; // writer-only; published with COMMIT
+    std::atomic<uint64_t>    m_purgeGeneration{ 0 };
+    bool                     m_evidenceDirty = false; // writer-only; published with COMMIT
+    bool                     m_purgeDirty = false;    // writer-only; published with COMMIT
     std::mutex               m_seqMtx;
     std::condition_variable  m_seqCv;
 
     std::atomic<int>         m_rawRetentionDays{ 30 };
-    std::atomic<int>         m_entityRetentionDays{ 395 };
+    std::atomic<int>         m_summaryRetentionDays{ 395 };
 
     mutable std::mutex       m_statsMtx;
     Stats                    m_stats;
@@ -454,28 +627,10 @@ private:
 // Helpers shared by store users.
 namespace StoreUtil
 {
-    // Engagement decay time constants (seconds): short-term (~3 days) and long-term (~30 days).
-    constexpr double kTauShortSec = 3.0 * 86400.0;
-    constexpr double kTauLongSec  = 30.0 * 86400.0;
-
-    // Engagement weights (shared by the v2 migration and EntityStore so seeded and live
-    // values are on the same scale).
-    constexpr double kWOpenPassive   = 0.3;   // kernel-observed open, x confidence
-    constexpr double kWOpenExplicit  = 1.5;   // shell/Recent/Office-MRU open, user-visible launch
-    constexpr double kWEdit          = 3.0;   // save / modify / create, x confidence
-    constexpr double kWActivePerMin  = 1.0;   // active focus minute on the entity
-    constexpr double kWVisit         = 0.5;   // web page visit, x confidence
-    constexpr double kWNewDay        = 2.0;   // first engagement on a new local day
-    constexpr double kMaxActiveMinutesPerSession = 60.0;
-
     std::string  W2U(const std::wstring& w);
     std::wstring U2W(const char* s);
     int64_t      NowMs();
     int64_t      NowUtc();
-    int64_t      LocalDayIndex(int64_t utcSeconds);  // days since 1970-01-01 in local time
-    // Time-independent ranking key for an exponentially-decayed accumulator (S at time t0):
-    // S(now) = S*e^{-(now-t0)/tau}  =>  ordering by ln(S) + t0/tau is identical for every `now`.
-    double       DecayKey(double s, int64_t t0, double tauSec);
 
     // Entity keys shared by every producer/consumer (app: AUMID when known so packaged-app
     // updates don't split history; web: document identity > canonical URL > title).

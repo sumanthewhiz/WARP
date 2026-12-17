@@ -13,6 +13,7 @@
 #define IDI_SMALL				108
 #define IDC_WARP			109
 #define IDC_MYICON				2
+#define IDR_APP_CATALOG			150   // RCDATA: data\app_catalog.json
 
 #define WM_TRAYICON				(WM_USER + 1)
 #define IDM_TRAY_OPEN			200
@@ -35,55 +36,23 @@
 #define WM_APP_SHOW				(WM_APP + 3)   // a second instance asked us to show the window
 #define WM_APP_SHUTDOWN			(WM_APP + 4)   // installer / shutdown event asked us to exit
 
-// API test buttons (predefined windows)
-#define IDB_QUERY_15M			400
-#define IDB_QUERY_30M			401
-#define IDB_QUERY_1H			402
-#define IDB_QUERY_2H			403
-#define IDB_QUERY_6H			404
-#define IDB_QUERY_24H			405
-#define IDB_QUERY_7D			406
-#define IDB_QUERY_15D			407
-#define IDB_QUERY_30D			408
-#define IDB_QUERY_DEFAULT		409
-// Custom seconds input
-#define IDC_EDIT_SECONDS		410
-#define IDB_QUERY_CUSTOM		411
-// Response display
+// Main window controls
 #define IDC_RESPONSE			412
-// Theme toggle
 #define IDB_TOGGLE_THEME		413
-// Clear history
 #define IDB_CLEAR_HISTORY		414
-// Event type checkboxes
-#define IDC_CHK_FILE			420
-#define IDC_CHK_APP_LAUNCH		421
-#define IDC_CHK_BROWSING		422
-#define IDC_CHK_APP_FOCUS		423
-#define IDC_FILTER_LABEL        424
-
-// Inference exploration
-#define IDB_INFER_TOP			430
-#define IDC_INFER_LABEL			431
-#define IDC_CHK_INFER_FILE		432
-#define IDC_CHK_INFER_APP		433
-#define IDC_CHK_INFER_URL		434
-#define IDC_INFER_FILTER_LABEL	435
-#define IDC_EDIT_INFER_PATH		436
-#define IDB_INFER_LOOKUP		437
-#define IDC_EDIT_INFER_TOPN		438
-#define IDC_INFER_TOPN_LABEL	439
-
-// Recent context inference (dynamic 1-liner summarization)
-#define IDB_RECENT_CONTEXT		440
-#define IDB_CONTEXT_HISTORY		441
-// Category dropdown (All / Files / Websites / Apps) — narrows the
-// ContextInference snapshot returned by the two buttons above.
-#define IDC_CTX_CATEGORY		442
-// Window-length dropdown (Last 5 min ... Last 30 days) — controls the
-// activity lookback span for the two context buttons.
-#define IDC_CTX_WINDOW			443
-#define IDT_TOPIC_TIMER			302
+#define IDC_WINDOW_COMBO		450
+#define IDC_CHK_DOCUMENTS		451
+#define IDC_CHK_IMAGES			452
+#define IDC_CHK_APPS			453
+#define IDC_CHK_WEB				454
+#define IDC_CHK_DETAILED		455
+#define IDC_CHK_RAW_JSON		456
+#define IDB_SHOW_ACTIVITY		457
+#define IDB_SUMMARIZE_CONTEXT	458
+#define IDB_CONTEXT_HISTORY		459
+#define IDC_EDIT_SEARCH			460
+#define IDB_SEARCH				461
+#define IDB_SHOW_STATUS			462
 
 #ifndef IDC_STATIC
 #define IDC_STATIC				-1

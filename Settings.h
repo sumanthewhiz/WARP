@@ -31,14 +31,23 @@ struct WarpSettings
     std::vector<std::wstring> urlQueryAllowlist;      // extra query keys kept in canonical URLs
     // --- retention ---
     int rawRetentionDays    = 30;     // raw event rows (clamped 1..3650)
-    int entityRetentionDays = 395;    // derived per-entity aggregates / rollups / threads (clamped 7..3650)
+    int summaryRetentionDays = 395;   // subjects, their summaries and context summaries (clamped 7..3650, never below raw)
     // --- presence ---
     int awayAfterSeconds    = 300;    // no input for this long (and no passive-media/meeting signal) => "away" (clamped 30..86400)
-    // --- models / performance ---
-    bool llmEnabled            = false;   // optional Qwen refiner (off by default: costly, no measured quality gain)
-    bool contextModelEnabled   = false;   // experimental evidence-linked hypotheses; never runs on search requests
-    bool llmAllowedOnBattery   = false;
-    int  contextCadenceSeconds = 60;      // clamped 15..3600
+    // --- summaries (local Qwen3.5 model) ---
+    bool        summariesEnabled      = true;
+    std::string summaryModel          = "qwen3.5-2b";   // qwen3.5-2b | qwen3.5-0.8b
+    bool        summarizeOnBattery    = true;
+    bool        summarizeDocuments    = true;
+    bool        summarizeImages       = true;
+    bool        summarizeWebPages     = true;
+    bool        summarizeApps         = true;
+    int         maxDocumentChars      = 3000;   // characters of a document given to the model (500..16000)
+    int         webPageDwellSeconds   = 10;     // foreground time before a page's text is read (3..600)
+    int         contextRefreshMinutes = 15;     // background refresh of the current context (0 = off)
+    int         modelIdleSeconds      = 300;    // the model is unloaded after this long without work
+    // --- performance ---
+    int         cpuCore               = -1;     // logical processor WARP is pinned to (-1 = automatic)
     // --- API access control ---
     bool apiAllowAppContainerClients = false;
     std::vector<std::wstring> apiAllowedClients;     // lowercase exe file names; empty = any local client that passes the pipe DACL
@@ -65,9 +74,10 @@ public:
     // Also false for unknown names / type mismatch. SetInt clamps to range. Success reloads the snapshot.
     bool SetPausedUntil(int64_t utc);
     bool SetConsentAcknowledged(bool v);
-    bool SetBool(const wchar_t* valueName, bool v);        // e.g. L"LlmEnabled"
+    bool SetBool(const wchar_t* valueName, bool v);        // e.g. L"SummariesEnabled"
     bool SetInt(const wchar_t* valueName, int v);
     bool SetList(const wchar_t* valueName, const std::vector<std::wstring>& v);
+    bool SetString(const wchar_t* valueName, const std::string& v);   // e.g. L"SummaryModel"
 
     bool IsPaused(int64_t nowUtc) const;
 

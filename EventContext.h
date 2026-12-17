@@ -19,8 +19,8 @@
 //   * `confidence` -- a [0,1] float indicating how likely this event is
 //     user-initiated. Producers start from CaptureContext() and multiply in
 //     ScoreEvent() (source class, action, foreground match, input recency,
-//     wake boundary). Consumers (EntityStore engagement, ContextInference)
-//     weight evidence by this value rather than treating every row as a unit.
+//     wake boundary). Consumers (subject qualification in the store, the search
+//     context) weight evidence by this value rather than treating every row as a unit.
 //   * `createdWindowMs` -- elapsed ms between a process-start event and the
 //     first user-facing top-level window observed for that PID. Populated by
 //     LaunchCapture's window correlation; 0 means "no window yet".

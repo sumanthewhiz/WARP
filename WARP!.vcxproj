@@ -1,25 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
-    <ProjectConfiguration Include="Debug|Win32">
-      <Configuration>Debug</Configuration>
-      <Platform>Win32</Platform>
-    </ProjectConfiguration>
-    <ProjectConfiguration Include="Release|Win32">
-      <Configuration>Release</Configuration>
-      <Platform>Win32</Platform>
-    </ProjectConfiguration>
     <ProjectConfiguration Include="Debug|x64">
       <Configuration>Debug</Configuration>
-      <Platform>x64</Platform>
-    </ProjectConfiguration>
-    <ProjectConfiguration Include="Release|x64">
-      <Configuration>Release</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
     <ProjectConfiguration Include="Debug|ARM64">
       <Configuration>Debug</Configuration>
       <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
     </ProjectConfiguration>
     <ProjectConfiguration Include="Release|ARM64">
       <Configuration>Release</Configuration>
@@ -34,20 +26,13 @@
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
-    <WholeProgramOptimization>true</WholeProgramOptimization>
-    <CharacterSet>Unicode</CharacterSet>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <PlatformToolset>v143</PlatformToolset>
@@ -58,12 +43,6 @@
     <UseDebugLibraries>false</UseDebugLibraries>
     <PlatformToolset>v143</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
-    <CharacterSet>Unicode</CharacterSet>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'" Label="Configuration">
@@ -78,110 +57,46 @@
   </ImportGroup>
   <ImportGroup Label="Shared">
   </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
+  <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
-    <!-- ORT 1.23.0 dropped its win-x86 native binaries (the package
-         simply no longer ships runtimes\win-x86\*).  ORT-GenAI 0.14.1
-         transitively requires ORT >= 1.23 so x64 / ARM64 must pin to
-         1.23; meanwhile the x86 build (which never links the polishing
-         layer) keeps using ORT 1.22.0, the last release that still
-         publishes win-x86 binaries.  Both packages are restored
-         side-by-side by the CI 'Restore NuGet packages' step.  Local
-         developers who never build x86 only need 1.23. -->
-    <OrtPkgDir Condition="'$(Platform)'=='Win32'">..\packages\Microsoft.ML.OnnxRuntime.1.22.0</OrtPkgDir>
-    <OrtPkgDir Condition="'$(Platform)'!='Win32'">..\packages\Microsoft.ML.OnnxRuntime.1.23.0</OrtPkgDir>
-    <OrtGenAiPkgDir>..\packages\Microsoft.ML.OnnxRuntimeGenAI.0.14.1</OrtGenAiPkgDir>
+    <!-- llama.cpp b13408 CPU runtime (official release binaries, fetched and SHA-256 verified by
+         scripts\fetch_models.ps1) and the Qwen3.5 GGUF models. WARP loads llama.dll at run time from
+         its own folder (GetProcAddress against the vendored headers), so nothing links against it. -->
+    <LlamaRuntimeDir>$(ProjectDir)runtime\llama\$(Platform)\</LlamaRuntimeDir>
+    <WarpModelsDir>$(ProjectDir)models\</WarpModelsDir>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Platform)'=='Win32'">
-    <OrtRuntimeDir>$(OrtPkgDir)\runtimes\win-x86\native</OrtRuntimeDir>
-    <OrtGenAiRuntimeDir>$(OrtGenAiPkgDir)\runtimes\win-x86\native</OrtGenAiRuntimeDir>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Platform)'=='x64'">
-    <OrtRuntimeDir>$(OrtPkgDir)\runtimes\win-x64\native</OrtRuntimeDir>
-    <OrtGenAiRuntimeDir>$(OrtGenAiPkgDir)\runtimes\win-x64\native</OrtGenAiRuntimeDir>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Platform)'=='ARM64'">
-    <OrtRuntimeDir>$(OrtPkgDir)\runtimes\win-arm64\native</OrtRuntimeDir>
-    <OrtGenAiRuntimeDir>$(OrtGenAiPkgDir)\runtimes\win-arm64\native</OrtGenAiRuntimeDir>
-  </PropertyGroup>
-  <PropertyGroup>
-    <!-- Was the ORT-GenAI NuGet restored AND does the CURRENT platform
-         have a matching native binary?  The package only ships x64 and
-         ARM64 binaries.  It has no win-x86 runtimes directory at all,
-         so x86 builds must fall back to the no-op LlmSummarizer stub
-         regardless of whether the package was restored. -->
-    <HasOrtGenAi Condition="Exists('$(OrtGenAiRuntimeDir)\onnxruntime-genai.lib')">true</HasOrtGenAi>
-    <HasOrtGenAi Condition="'$(HasOrtGenAi)' != 'true'">false</HasOrtGenAi>
-  </PropertyGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(OrtPkgDir)\build\native\include;$(OrtGenAiPkgDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-    </ClCompile>
-    <Link>
-      <SubSystem>Windows</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'!='true'">onnxruntime.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'=='true'">onnxruntime.lib;onnxruntime-genai.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalLibraryDirectories>$(OrtRuntimeDir);$(OrtGenAiRuntimeDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-    </Link>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <FunctionLevelLinking>true</FunctionLevelLinking>
-      <IntrinsicFunctions>true</IntrinsicFunctions>
-      <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(OrtPkgDir)\build\native\include;$(OrtGenAiPkgDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-    </ClCompile>
-    <Link>
-      <SubSystem>Windows</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'!='true'">onnxruntime.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'=='true'">onnxruntime.lib;onnxruntime-genai.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalLibraryDirectories>$(OrtRuntimeDir);$(OrtGenAiRuntimeDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-    </Link>
-  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(OrtPkgDir)\build\native\include;$(OrtGenAiPkgDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'!='true'">onnxruntime.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'=='true'">onnxruntime.lib;onnxruntime-genai.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>shell32.lib;ole32.lib;oleaut32.lib;comctl32.lib;uiautomationcore.lib;windowscodecs.lib;xmllite.lib;propsys.lib;query.lib;version.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalLibraryDirectories>$(OrtRuntimeDir);$(OrtGenAiRuntimeDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <CETCompatible>true</CETCompatible>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>shell32.lib;ole32.lib;oleaut32.lib;comctl32.lib;uiautomationcore.lib;windowscodecs.lib;xmllite.lib;propsys.lib;query.lib;version.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -192,32 +107,16 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(OrtPkgDir)\build\native\include;$(OrtGenAiPkgDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'!='true'">onnxruntime.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'=='true'">onnxruntime.lib;onnxruntime-genai.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalDependencies>shell32.lib;ole32.lib;oleaut32.lib;comctl32.lib;uiautomationcore.lib;windowscodecs.lib;xmllite.lib;propsys.lib;query.lib;version.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalLibraryDirectories>$(OrtRuntimeDir);$(OrtGenAiRuntimeDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-    </Link>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(OrtPkgDir)\build\native\include;$(OrtGenAiPkgDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-    </ClCompile>
-    <Link>
-      <SubSystem>Windows</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'!='true'">onnxruntime.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'=='true'">onnxruntime.lib;onnxruntime-genai.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalLibraryDirectories>$(OrtRuntimeDir);$(OrtGenAiRuntimeDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <CETCompatible>true</CETCompatible>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
@@ -228,108 +127,98 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(OrtPkgDir)\build\native\include;$(OrtGenAiPkgDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'!='true'">onnxruntime.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalDependencies Condition="'$(HasOrtGenAi)'=='true'">onnxruntime.lib;onnxruntime-genai.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalDependencies>shell32.lib;ole32.lib;oleaut32.lib;comctl32.lib;uiautomationcore.lib;windowscodecs.lib;xmllite.lib;propsys.lib;query.lib;version.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalLibraryDirectories>$(OrtRuntimeDir);$(OrtGenAiRuntimeDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
-  <!-- All configurations: C++17, SQLite features used by the store (FTS5 search index,
-       math functions), parallel compile. The process runs AsInvoker: the logon scheduled
-       task (registered by the WARP!.exe install verb) runs it with highest privileges for kernel ETW capture,
-       while CLI verbs and manual launches stay unelevated (capture degrades gracefully). -->
+  <!-- All configurations: C++17, the SQLite features the store uses (FTS5 search index, math
+       functions), the vendored llama.cpp headers, Control Flow Guard (WARP!.exe also runs the
+       sandboxed content and model workers), parallel compile. The process runs AsInvoker: the
+       logon scheduled task (registered by the install verb) runs it with highest privileges for
+       kernel ETW capture; CLI verbs and manual launches stay unelevated. -->
   <ItemDefinitionGroup>
     <ClCompile>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <PreprocessorDefinitions>SQLITE_ENABLE_FTS5;SQLITE_ENABLE_MATH_FUNCTIONS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)third_party\llama.cpp\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
   </ItemDefinitionGroup>
-  <!-- Global conditional: when the ORT-GenAI NuGet has been
-       restored, propagate WARP_HAS_ORT_GENAI to every C++ compile so
-       LlmSummarizer.cpp pulls in the actual ort_genai.h API.
-       Without this define the file compiles a no-op stub. -->
-  <ItemDefinitionGroup Condition="'$(HasOrtGenAi)'=='true'">
-    <ClCompile>
-      <PreprocessorDefinitions>WARP_HAS_ORT_GENAI;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <!-- SEC-1 / PERF-1: the GenAI runtime is delay-loaded, so it is mapped only when the
-         optional refiner is enabled and a missing DLL cannot keep WARP from starting. -->
-    <Link>
-      <DelayLoadDLLs>onnxruntime-genai.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
-      <AdditionalDependencies>delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
-    </Link>
-  </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="ActivityStore.h" />
-    <ClInclude Include="Attention.h" />
     <ClInclude Include="AddressBarReader.h" />
     <ClInclude Include="ApiServer.h" />
+    <ClInclude Include="AppCatalog.h" />
+    <ClInclude Include="Attention.h" />
     <ClInclude Include="ClipboardMonitor.h" />
-    <ClInclude Include="ContextInference.h" />
+    <ClInclude Include="ContentExtract.h" />
+    <ClInclude Include="ContextIntelligence.h" />
+    <ClInclude Include="CpuLimit.h" />
     <ClInclude Include="CrashHandler.h" />
     <ClInclude Include="DesktopInfo.h" />
     <ClInclude Include="DocResolver.h" />
     <ClInclude Include="EntityKey.h" />
-    <ClInclude Include="EntityStore.h" />
     <ClInclude Include="EventContext.h" />
     <ClInclude Include="Evidence.h" />
-    <ClInclude Include="ContextIntelligence.h" />
-    <ClInclude Include="SearchRanking.h" />
     <ClInclude Include="FileCapture.h" />
     <ClInclude Include="FocusTracker.h" />
     <ClInclude Include="ForegroundChangeBroker.h" />
-    <ClInclude Include="framework.h" />
-    <ClInclude Include="HistoryEngine.h" />
+    <ClInclude Include="InferenceWorker.h" />
     <ClInclude Include="Installer.h" />
     <ClInclude Include="Json.h" />
     <ClInclude Include="LaunchCapture.h" />
-    <ClInclude Include="LlmSummarizer.h" />
     <ClInclude Include="Logger.h" />
-    <ClInclude Include="ModernBertTokenizer.h" />
     <ClInclude Include="OfficeMruReader.h" />
     <ClInclude Include="OneDriveMapper.h" />
     <ClInclude Include="PresenceMonitor.h" />
     <ClInclude Include="PrintMonitor.h" />
     <ClInclude Include="RecentItemsWatcher.h" />
     <ClInclude Include="Resource.h" />
+    <ClInclude Include="SearchRanking.h" />
     <ClInclude Include="Settings.h" />
-    <ClInclude Include="sqlite3.h" />
+    <ClInclude Include="SummaryEngine.h" />
+    <ClInclude Include="SummaryPrompts.h" />
     <ClInclude Include="SystemProcessClassifier.h" />
-    <ClInclude Include="targetver.h" />
     <ClInclude Include="UrlCanonicalizer.h" />
     <ClInclude Include="UsnJournalReader.h" />
     <ClInclude Include="WARP!.h" />
     <ClInclude Include="WebCapture.h" />
+    <ClInclude Include="WorkerIpc.h" />
     <ClInclude Include="ZoneIdentifier.h" />
+    <ClInclude Include="framework.h" />
+    <ClInclude Include="sqlite3.h" />
+    <ClInclude Include="targetver.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ActivityStore.cpp" />
     <ClCompile Include="AddressBarReader.cpp" />
     <ClCompile Include="ApiServer.cpp" />
+    <ClCompile Include="AppCatalog.cpp" />
     <ClCompile Include="ClipboardMonitor.cpp" />
-    <ClCompile Include="ContextInference.cpp" />
+    <ClCompile Include="ContentExtract.cpp" />
+    <ClCompile Include="ContextIntelligence.cpp" />
+    <ClCompile Include="CpuLimit.cpp" />
     <ClCompile Include="CrashHandler.cpp" />
     <ClCompile Include="DesktopInfo.cpp" />
     <ClCompile Include="DocResolver.cpp" />
     <ClCompile Include="EntityKey.cpp" />
-    <ClCompile Include="EntityStore.cpp" />
     <ClCompile Include="EventContext.cpp" />
     <ClCompile Include="Evidence.cpp" />
-    <ClCompile Include="ContextIntelligence.cpp" />
     <ClCompile Include="FileCapture.cpp" />
     <ClCompile Include="FocusTracker.cpp" />
     <ClCompile Include="ForegroundChangeBroker.cpp" />
-    <ClCompile Include="HistoryEngine.cpp" />
+    <ClCompile Include="InferenceWorker.cpp" />
     <ClCompile Include="Installer.cpp" />
     <ClCompile Include="Json.cpp" />
     <ClCompile Include="LaunchCapture.cpp" />
-    <ClCompile Include="LlmSummarizer.cpp" />
     <ClCompile Include="Logger.cpp" />
     <ClCompile Include="OfficeMruReader.cpp" />
     <ClCompile Include="OneDriveMapper.cpp" />
@@ -337,16 +226,21 @@
     <ClCompile Include="PrintMonitor.cpp" />
     <ClCompile Include="RecentItemsWatcher.cpp" />
     <ClCompile Include="Settings.cpp" />
+    <ClCompile Include="SummaryEngine.cpp" />
+    <ClCompile Include="SummaryPrompts.cpp" />
+    <ClCompile Include="SummaryStore.cpp" />
     <ClCompile Include="SystemProcessClassifier.cpp" />
     <ClCompile Include="UrlCanonicalizer.cpp" />
     <ClCompile Include="UsnJournalReader.cpp" />
     <ClCompile Include="WARP!.cpp" />
     <ClCompile Include="WebCapture.cpp" />
+    <ClCompile Include="WorkerIpc.cpp" />
     <ClCompile Include="ZoneIdentifier.cpp" />
     <ClCompile Include="sqlite3.c">
       <CompileAs>CompileAsC</CompileAs>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -360,37 +254,32 @@
     <None Include=".github\workflows\build.yml" />
     <None Include=".gitignore" />
     <None Include="API.md" />
-    <None Include="packages.config" />
-    <None Include="projectContext.md" />
+    <None Include="ARCHITECTURE.md" />
+    <None Include="SCHEMA.md" />
     <None Include="README.md" />
+    <None Include="data\app_catalog.json" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <Target Name="CopyOnnxRuntime" AfterTargets="Build">
-    <Copy SourceFiles="$(OrtRuntimeDir)\onnxruntime.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-    <!-- ORT-GenAI runtime DLL (only when the package was restored). -->
-    <Copy SourceFiles="$(OrtGenAiRuntimeDir)\onnxruntime-genai.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="'$(HasOrtGenAi)'=='true' And Exists('$(OrtGenAiRuntimeDir)\onnxruntime-genai.dll')" />
-    <!-- Granite embedding model files.  The whole `models\granite\`
-         subtree is copied verbatim so the ModernBERT ONNX
-         (model_quantized.onnx + model_quantized.onnx_data), the flat
-         tokenizer files extracted at CI time from tokenizer.json
-         (vocab.txt + merges.txt + special_tokens.txt) and any
-         auxiliary JSON all ship together with no per-file
-         enumeration. -->
+  <!-- The app catalog is embedded as RCDATA: rebuild the resources when it changes. -->
+  <Target Name="WarpCatalogDependency" BeforeTargets="ResourceCompile">
     <ItemGroup>
-      <GraniteModelFiles Include="$(ProjectDir)models\granite\**\*.*" />
+      <ResourceCompile Update="WARP!.rc" AdditionalInputs="$(ProjectDir)data\app_catalog.json" />
     </ItemGroup>
-    <Copy SourceFiles="@(GraniteModelFiles)" DestinationFolder="$(OutDir)models\granite\%(RecursiveDir)" SkipUnchangedFiles="true" Condition="'@(GraniteModelFiles)'!=''" />
-    <!-- Qwen3-0.6B model files.  Bundled as a mandatory component on
-         platforms that link the polishing layer (x64, ARM64); skipped
-         on x86 since the ORT-GenAI NuGet doesn't ship a win-x86
-         binary.  The whole `models\qwen\` subtree is copied verbatim
-         so any ORT-GenAI packaging shape (model.onnx +
-         model.onnx.data, tokenizer.json, genai_config.json, etc.)
-         works without enumerating every file individually. -->
-    <ItemGroup Condition="'$(HasOrtGenAi)'=='true'">
-      <QwenModelFiles Include="$(ProjectDir)models\qwen\**\*.*" />
+  </Target>
+  <!-- Next to WARP!.exe: the llama.cpp runtime, the C++ runtime it needs (app-local), and the models. -->
+  <Target Name="CopySummaryRuntime" AfterTargets="Build">
+    <ItemGroup>
+      <LlamaRuntimeFiles Include="$(LlamaRuntimeDir)*.dll" />
+      <VcRuntimeFiles Include="$(VCToolsRedistInstallDir)$(Platform)\Microsoft.VC*.CRT\msvcp140.dll;$(VCToolsRedistInstallDir)$(Platform)\Microsoft.VC*.CRT\vcruntime140.dll" />
+      <VcRuntimeFiles Include="$(VCToolsRedistInstallDir)$(Platform)\Microsoft.VC*.CRT\vcruntime140_1.dll" Condition="'$(Platform)'=='x64'" />
+      <WarpModelFiles Include="$(WarpModelsDir)qwen3.5-2b\*.gguf;$(WarpModelsDir)qwen3.5-0.8b\*.gguf" />
     </ItemGroup>
-    <Copy SourceFiles="@(QwenModelFiles)" DestinationFolder="$(OutDir)models\qwen\%(RecursiveDir)" SkipUnchangedFiles="true" Condition="'$(HasOrtGenAi)'=='true' And '@(QwenModelFiles)'!=''" />
+    <Warning Condition="'@(LlamaRuntimeFiles)'==''" Text="llama.cpp runtime not found in $(LlamaRuntimeDir) - run scripts\fetch_models.ps1. WARP still runs; summaries fall back to metadata." />
+    <Warning Condition="'@(WarpModelFiles)'==''" Text="No Qwen3.5 model in $(WarpModelsDir) - run scripts\fetch_models.ps1. WARP still runs; summaries fall back to metadata." />
+    <Warning Condition="'@(VcRuntimeFiles)'==''" Text="Visual C++ runtime DLLs not found under $(VCToolsRedistInstallDir); the llama.cpp DLLs need msvcp140.dll and vcruntime140.dll next to WARP!.exe." />
+    <Copy SourceFiles="@(LlamaRuntimeFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(VcRuntimeFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(WarpModelFiles)" DestinationFiles="@(WarpModelFiles->'$(OutDir)models\%(RelativeDir)%(Filename)%(Extension)'->Replace('$(WarpModelsDir)', ''))" SkipUnchangedFiles="true" UseHardlinksIfPossible="true" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

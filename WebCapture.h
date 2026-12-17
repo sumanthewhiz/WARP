@@ -31,6 +31,16 @@ public:
     using Callback = std::function<void(BrowseEventRecord&& rec)>;
     using EpisodeCallback = std::function<void(EpisodeRecord&& rec)>;
 
+    // Visible text of a recorded (non-private, non-excluded) page that stayed in the foreground for
+    // WebPageDwellSeconds. Read once per page, only when web-page summaries are enabled; the text is
+    // handed to the summarizer in memory and never stored.
+    struct PageTextInfo
+    {
+        std::wstring url, docId, title, host, browser, text;
+        int64_t      capturedMs = 0;
+    };
+    using PageTextCallback = std::function<void(PageTextInfo&& page)>;
+
     struct PageInfo
     {
         std::wstring browser, title, url, host, docId, docKind;
@@ -46,7 +56,7 @@ public:
     {
         bool running = false, uiaAvailable = false;
         uint64_t pages = 0, privateDropped = 0, excludedDropped = 0, uiaRequests = 0, uiaTimeouts = 0,
-                 uiaFailures = 0, queueDropped = 0;
+                 uiaFailures = 0, queueDropped = 0, pageTexts = 0, pageTextFailures = 0;
         int64_t  lastEventMs = 0;
     };
 
@@ -57,6 +67,7 @@ public:
 
     void SetCallback(Callback cb);   // callback runs on the worker thread; do not call Stop() from it
     void SetEpisodeCallback(EpisodeCallback cb);
+    void SetPageTextCallback(PageTextCallback cb);   // runs on the worker thread; must not block
     void Start();                    // call on the UI thread (it has a message pump)
     void Stop();                     // joins the worker; hooks are removed on (or posted to) the UI thread
     void SetPaused(bool paused);     // privacy pause: nothing recorded

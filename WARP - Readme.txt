@@ -1,76 +1,61 @@
-WARP - Windows Activity Reasoning Platform (version 6.0.0)
+WARP - Windows Activity Reasoning Platform (version 7.0.0)
 ==========================================================
 
-WARP is a background agent for Windows 10/11. It notices which files,
-apps and web pages you work with on this PC, keeps that history in a
-local database, works out what you are working on right now, and lets
-other programs on this PC (for example search) ask for it through a
-local API. Everything stays on this PC: no cloud calls, no telemetry.
+WARP is a background agent for Windows 10/11. It notices which
+documents, images, apps and web pages you use on this PC and keeps, for
+each of them, a one-line and a short (2-3 sentence) summary of what it
+is about. The summaries are written from the item's content by an AI
+model (Qwen3.5) that runs only on this PC. From them WARP also writes
+brief and detailed summaries of any period - for example "the last
+hour" - and one for every hour. Other programs on this PC, for example
+a search app, can read this through a local API.
 
-What it records: files you open, create, save, download, rename or
-delete; app starts and exits; which window and document is in front
-and for how long; browser page titles and privacy-filtered web
-addresses; whether you are active, away or locked; names of printed
-documents; optionally (off by default) clipboard metadata - which app
-copied what kind of data. It never records file contents, keystrokes,
-screenshots or clipboard content.
+Everything stays on this PC: no cloud calls, no telemetry. WARP never
+uses more than one processor core.
 
-PHASE A SIGNAL CORRECTNESS (DEV)
-------------------------------
-  Schema 3 introduced separate active, passive, idle and unknown focus time;
-  the current schema 4 retains these semantics.
-  Zero active time stays zero; overlapping focus/presence is counted once.
-  URL paths and opaque document IDs preserve case. Ambiguous file names
-  do not identify a specific file. Sparse opens/pages/launches remain useful
-  context observations without invented duration or edits.
-  Print jobs require a qualified own-user owner and a local client; missing
-  or bare owner names are omitted rather than attributed by guesswork.
-  Existing data migrates automatically. API clients must honor feed resets
-  and must not lowercase arbitrary web keys. See SCHEMA.md and API.md.
-  Developers can run tests\run_signal_quality.ps1 from a source checkout.
 
-PHASE B DURABLE EVIDENCE (DEV)
------------------------------
-  Storage schema 4 retains source/receipt timing, replay and attribution
-  provenance, full-width file IDs and time-valid logical artifact aliases.
-  Focus, presence and browser page exposure target 30-second checkpoints;
-  final-page exposure no longer needs a later navigation to be recorded.
-  Missing, paused, disabled and degraded source coverage remains explicit.
-  GetContextEvidence and GetIntervalContext read explicit historical
-  [start,end) windows with an observation as_of cutoff. Summaries, facets,
-  model items and consumer entities share one canonical evidence selection.
-  This is not yet a query-conditioned search product or proof of retrieval
-  gains. Startup with large histories and in-place upgrades still have known
-  operational limitations documented in README.md.
+WHAT IT RECORDS
+---------------
+  * Files you open, create, save, download or rename; app starts;
+    which window and document is in front and for how long; web pages
+    (titles and privacy-filtered addresses); whether you are active,
+    away or locked; names of printed documents; optionally (off by
+    default) which app copied what kind of data to the clipboard.
+  * Summaries of the documents, images, apps and web pages you use.
+
+  To write a summary WARP reads the text of the document or web page,
+  or the picture, inside a locked-down helper process and gives it to
+  the local model. The content itself is never stored - only the
+  summary. WARP never records keystrokes, screenshots or clipboard
+  content.
 
 
 PRIVACY
 -------
-  * On first start WARP asks for consent. If you decline, it starts
-    paused and records nothing until you choose "Resume recording".
-  * Privacy gates suppress Private / InPrivate / Incognito windows.
-    Detection depends on browser/Windows UI indicators; see the runtime
-    coverage limitations in the project's README.
-  * Sign-in, password-manager, banking and patient-portal web sites are
-    never recorded. Web addresses are stored without query strings,
-    fragments or tokens.
-  * Password managers and Windows sign-in / consent screens are never
-    recorded. You can exclude more apps, window titles, web sites and
-    folders (see SETTINGS).
-  * Pause or delete history at any time (tray icon or command line);
-    "Delete activity > Everything..." securely wipes the database.
-  * Raw events are kept 30 days; per-item history (rankings, work
-    threads) 395 days. Both are configurable.
+  * On first start WARP explains what it records and asks before it
+    starts. If you decline, it starts paused until you choose "Resume
+    recording".
+  * Private / InPrivate / Incognito windows, sign-in pages, password
+    managers and the apps, sites, window titles and folders you exclude
+    are never recorded or read. Password-protected documents, online-
+    only cloud files and network locations are never read.
+  * Passwords, card numbers and key-like text are removed before the
+    model sees a document and again from what it writes.
+  * Pause, turn summaries off (per kind) or delete history at any time;
+    deleting history deletes its summaries. "Delete activity >
+    Everything..." securely wipes the database.
+  * Raw activity is kept 30 days; items and their summaries 395 days
+    after their last use. Both are configurable.
   * The data folder is readable only by you, SYSTEM and Administrators,
     and is EFS-encrypted where Windows supports it.
-  * Only programs on this PC can use the API; IT can restrict which ones.
+  * Only programs on this PC can use the API; IT can restrict which.
 
 
 INSTALL
 -------
-  Requires Windows 10 or 11 and administrator approval once.
-  1. Unzip the package for your PC's architecture (x64, ARM64 or x86)
-     to any folder.
+  Requires Windows 10 (1709 or later) or Windows 11 on an x64 or ARM64
+  PC, about 2.1 GB of disk space and administrator approval once.
+  1. Unzip the package for your PC's architecture (x64 or ARM64).
   2. Open a command prompt in that folder and run:
 
          WARP!.exe --install
@@ -86,6 +71,9 @@ INSTALL
   Double-clicking WARP!.exe also works: it offers to install, or starts
   WARP if it is already installed.
 
+  Upgrading from WARP 6: WARP 7 keeps your old history file untouched
+  (activity.db.v<version>-<time>) and starts a new one.
+
 
 UNINSTALL
 ---------
@@ -97,7 +85,7 @@ UNINSTALL
 
 TRAY ICON
 ---------
-  Right-click the light-bulb icon in the notification area:
+  Right-click the WARP icon in the notification area:
     Open                   show the WARP window (or double-click the icon)
     Status                 show health and settings
     Pause for 1 hour
@@ -106,22 +94,27 @@ TRAY ICON
     Delete activity        Last 15 minutes / Last hour / Today / Everything...
     Exit                   stop WARP until your next sign-in
 
-  Tooltip: recording, paused or degraded. Closing the window only hides it.
+  The window shows your activity with its summaries, summarizes any
+  period, lists past summaries and searches names and summaries.
 
 
 COMMAND LINE
 ------------
   WARP!.exe --status                print status (JSON)
+  WARP!.exe --context [minutes]     summary of the last minutes (default 60)
+  WARP!.exe --activity [minutes]    activity with summaries
+  WARP!.exe --search <text>         search names and summaries
   WARP!.exe --start                 start the installed agent now
   WARP!.exe --pause <minutes>       pause recording (default 60)
   WARP!.exe --resume                resume recording
   WARP!.exe --purge-hours <n>       delete the last n hours
   WARP!.exe --purge-domain <host>   delete a web site and its subdomains
   WARP!.exe --purge-path <folder>   delete everything under a folder
+  WARP!.exe --summarize-file <path> summarize one file now (JSON)
   WARP!.exe --install  or  --uninstall [--remove-data]
 
-  These talk to the WARP running in your session; output goes to the
-  console, or to a file when redirected.
+  These (except --summarize-file) talk to the WARP running in your
+  session; output goes to the console, or to a file when redirected.
 
 
 SETTINGS
@@ -129,23 +122,42 @@ SETTINGS
   Registry:  HKCU\Software\WARP            your settings
              HKLM\Software\Policies\WARP   IT policy (overrides and locks)
   Common values (DWORD unless noted):
+    SummariesEnabled          1    write summaries
+    SummaryModel (string)     qwen3.5-2b   or qwen3.5-0.8b (smaller, faster)
+    SummarizeDocuments, SummarizeImages, SummarizeWebPages,
+    SummarizeApps             1    set 0 to stop summarizing that kind
+    SummarizeOnBattery        1    set 0 to wait for AC power
+    MaxDocumentChars          3000 characters of a document the model reads
+    WebPageDwellSeconds       10   seconds in front before a page is read
+    CpuCore                   -1   processor core to use (-1 = automatic)
     RawRetentionDays          30   raw history, 1-3650 days
-    EntityRetentionDays       395  per-item history and threads, 7-3650 days
+    SummaryRetentionDays      395  items and summaries, 7-3650 days
     AwayAfterSeconds          300  no input this long = away
     CaptureFiles, CaptureAppLaunch, CaptureFocus, CaptureWeb,
     CapturePrint              1    set 0 to turn a capture source off
     CaptureClipboardMetadata  0    set 1 to record clipboard metadata
     EncryptDataDir            1    EFS-encrypt the data folder
-    LlmEnabled                0    optional on-device language model (x64/ARM64)
     LogLevel                  1    0 debug ... 3 error
     ExcludedApps, ExcludedTitlePatterns, ExcludedDomains,
-    ExcludedPathPrefixes      REG_MULTI_SZ lists of things never to record
+    ExcludedPathPrefixes      REG_MULTI_SZ lists of things never to
+                              record or read
     ApiAllowedClients, ApiActivityClients (REG_MULTI_SZ) and
     ApiRestrictActivityScope  limit which programs may use the API
-  WARP re-reads these values every 30 seconds. Exclusions, pause,
-  retention and file capture apply right away; turning app-launch, web
-  or focus capture on or off applies at the next start (tray > Exit,
-  then WARP!.exe --start). The project's README.md lists every value.
+  WARP re-reads these values every 30 seconds. Summary settings,
+  exclusions, pause, retention and file capture apply right away;
+  turning app-launch, web or focus capture on or off applies at the
+  next start (tray > Exit, then WARP!.exe --start). README.md lists
+  every value.
+
+
+PERFORMANCE
+-----------
+  WARP uses one processor core at most, and its model runs at low
+  priority, so summaries wait while that core is busy. On a typical
+  laptop core a document takes about half a minute (0.8B model) to a
+  minute or more (2B), an image a minute or two; known apps are
+  instant. The model uses 2 to 3 GB of memory while working (2B;
+  about 1.4 to 1.8 GB with 0.8B) and is unloaded after 5 idle minutes.
 
 
 DATA AND LOGS
@@ -153,26 +165,25 @@ DATA AND LOGS
   History:  %LOCALAPPDATA%\WARP\activity.db
   Logs:     %LOCALAPPDATA%\WARP\logs\warp.log   (rotating)
   Crashes:  %LOCALAPPDATA%\WARP\dumps\          (WARP restarts itself)
-  Program:  %ProgramFiles%\WARP\
+  Program:  %ProgramFiles%\WARP\  (models in models\, licenses in licenses\)
 
 
 API (FOR DEVELOPERS)
 --------------------
-  Local named pipes, message mode, UTF-8 JSON (API version 2):
-    \\.\pipe\WarpFileActivityAPI-<SessionId>   preferred (your Windows session id)
-    \\.\pipe\WarpFileActivityAPI               legacy, same session only
+  Local named pipe, message mode, UTF-8 JSON (API version 3):
+    \\.\pipe\WarpFileActivityAPI-<SessionId>   (your Windows session id)
   Examples:
     {"op":"Ping"}
-    {"op":"GetCurrentContext"}
-    {"op":"TopEntities","type":"file","limit":20}
-    {"window":"1h"}                   version-1 raw event query
-  See API.md for every operation.
+    {"op":"GetContextSummary","window_secs":3600}
+    {"op":"GetSubjectSummaries","keys":["C:\\Users\\me\\Documents\\Plan.docx"]}
+    {"op":"SearchActivity","query":"budget"}
+  See API.md for every operation. API version 2 operations were removed.
 
 
 THIRD-PARTY NOTICES
 -------------------
-  See NOTICE.md and the "licenses" folder (SQLite, ONNX Runtime,
-  ONNX Runtime GenAI, granite-embedding-small-english-r2, Qwen3-0.6B).
+  See NOTICE.md and the "licenses" folder (SQLite, llama.cpp and ggml,
+  the LLVM OpenMP runtime, the Qwen3.5 models, the Visual C++ runtime).
   SHA256SUMS.txt lists the SHA-256 hash of every file in this package.
 
 

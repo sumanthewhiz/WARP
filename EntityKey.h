@@ -40,6 +40,17 @@ std::wstring BaseName(const std::wstring& path);
 std::string  ToUtf8(const std::wstring& w);
 std::wstring FromUtf8(const std::string& s);
 
+// Web identity: document id ("gdoc:...", "yt:...") > canonical URL > case-folded title.
+std::string WebKey(const std::wstring& canonicalUrl, const std::wstring& docId, const std::wstring& title);
+
+// Normalizes any identity a consumer may send (path, URL, document id, AUMID, or a key WARP
+// handed out earlier) to the key WARP stores. Excluded URLs (sign-in pages, ...) -> "".
+std::string NormalizeKey(const std::wstring& raw);
+
+// Editor lock files, autosave/atomic-save temporaries and partial downloads ("~$x.docx",
+// "a.tmp", "x.crdownload", ...): never user documents.
+bool IsTransientFileName(const std::wstring& path);
+
 // Registers deterministic SQL functions so SQL and C++ agree on keys:
 //   warp_key(text)      -> Key(text)
 //   warp_file_key(text) -> FileKey(text)

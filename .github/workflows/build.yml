@@ -3,8 +3,8 @@ name: Build WARP
 on:
   workflow_dispatch:
     inputs:
-      evaluate_slm:
-        description: Compare pinned Qwen with deterministic Phase C evidence
+      evaluate_2b:
+        description: Also run the summary quality evaluation with the default Qwen3.5-2B model (slower)
         type: boolean
         default: false
   push:
@@ -15,8 +15,9 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 150
     env:
-      # Code signing runs only when a certificate is configured (ENG-5); unsigned otherwise.
+      # Code signing runs only when a certificate is configured; unsigned otherwise.
       HAS_SIGNING_CERT: ${{ secrets.WARP_SIGN_CERT_PFX_B64 != '' }}
 
     steps:
@@ -37,12 +38,8 @@ jobs:
         else
           RAW="${{ github.ref_name }}"
         fi
-        # main/master -> releasepreview, else keep its branch name
-        if [ "$RAW" = "main" ] || [ "$RAW" = "master" ]; then
-          LABEL="releasepreview"
-        else
-          LABEL="$RAW"
-        fi
+        # main/master -> releasepreview, else keep the branch name
+        if [ "$RAW" = "main" ] || [ "$RAW" = "master" ]; then LABEL="releasepreview"; else LABEL="$RAW"; fi
         echo "raw=$RAW" >> "$GITHUB_OUTPUT"
         echo "label=$LABEL" >> "$GITHUB_OUTPUT"
         echo "Branch: $RAW  Label: $LABEL"
@@ -50,41 +47,20 @@ jobs:
     - name: Add MSBuild to PATH
       uses: microsoft/setup-msbuild@v2
 
-    - name: Restore NuGet packages
-      run: |
-        nuget restore "WARP!.sln" -PackagesDirectory ../packages
-        # ORT 1.23.0 (transitively required by ORT-GenAI 0.14.1) no
-        # longer ships its win-x86 native binaries, but WARP still
-        # builds an x86 configuration (purely for backward compat;
-        # x86 never links the LLM polisher).  Side-install the last
-        # ORT release that still publishes win-x86 onnxruntime.lib so
-        # the x86 link step has something to point at.  x64 / ARM64
-        # builds continue to use the version restored by
-        # `nuget restore` (1.23.0).
-        nuget install Microsoft.ML.OnnxRuntime -Version 1.22.0 -OutputDirectory ../packages -DependencyVersion Ignore
+    - name: Cache verified downloads (models + llama.cpp runtime)
+      uses: actions/cache@v4
+      with:
+        path: .cache/warp-downloads
+        key: warp-downloads-${{ hashFiles('scripts/models.lock.json') }}
 
-    - name: Download and verify model inputs (pinned, SEC-2)
+    - name: Download and verify the models and the llama.cpp runtime
       shell: pwsh
-      env:
-        WARP_TARGET_BRANCH: ${{ steps.branch.outputs.raw }}
       run: |
-        # granite-embedding-small-english-r2 (ModernBERT INT8 ONNX + the upstream tokenizer.json)
-        # and the optional Qwen3-0.6B ORT-GenAI bundle. scripts/fetch_models.ps1 downloads from
-        # immutable resolve/<commit> URLs and verifies every file (pinned SHA-256 in
-        # scripts/models.lock.json, else the hashes Hugging Face publishes). Release branches
-        # require full pins. It also writes the refiner's thread cap into genai_config.json (PERF-1).
-        $release = $env:WARP_TARGET_BRANCH -in @('main', 'master')
-        Write-Host "Target branch: $env:WARP_TARGET_BRANCH; RequirePinned=$release"
-        ./scripts/fetch_models.ps1 -RequirePinned:$release
+        # Every file is pinned (size + SHA-256) in scripts/models.lock.json; any mismatch fails the build.
+        ./scripts/fetch_models.ps1 -CacheDir .cache/warp-downloads
 
-        # Extract the flat vocab.txt + merges.txt + special_tokens.txt the C++
-        # ModernBertTokenizer consumes (it deliberately has no JSON parser dependency);
-        # scripts/modernbert_tokenizer_ref.py is verified bit-exact against transformers.
-        python -m pip install --quiet --upgrade pip
-        python -m pip install --quiet regex
-        python scripts/extract_modernbert_tokenizer.py "models/granite/tokenizer.json" "models/granite"
-        if ($LASTEXITCODE -ne 0) { throw "tokenizer extraction failed" }
-        Remove-Item "models/granite/tokenizer.json" -Force
+    - name: Validate the app catalog
+      run: python scripts/validate_app_catalog.py
 
     - name: Detect available VC toolset
       id: toolset
@@ -92,20 +68,12 @@ jobs:
       run: |
         $vsWhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
         $installPath = & $vsWhere -latest -property installationPath
-        $vcToolsDir = Join-Path $installPath "VC\Tools\MSVC"
-        $versions = Get-ChildItem $vcToolsDir -Directory | Sort-Object { [version]$_.Name } -Descending
-        $latestVersion = $versions[0].Name
-        # ENG-2: the platform toolset is not "v1" + the first minor digit. MSVC 14.30-14.49 are
-        # all v143 (VS 2022); 14.50+ is v145 (VS 2026); 14.20-14.29 is v142 (VS 2019).
-        $v = [version]$latestVersion
-        if ($v.Major -ne 14) { throw "Unexpected MSVC tools version $latestVersion" }
-        $toolset = switch ($v.Minor) {
-          { $_ -ge 50 } { 'v145'; break }
-          { $_ -ge 30 } { 'v143'; break }
-          { $_ -ge 20 } { 'v142'; break }
-          default       { throw "MSVC $latestVersion is too old (VS 2019 or newer is required)" }
-        }
-        Write-Host "Detected VC tools version: $latestVersion -> PlatformToolset=$toolset"
+        $versions = Get-ChildItem (Join-Path $installPath "VC\Tools\MSVC") -Directory | Sort-Object { [version]$_.Name } -Descending
+        $v = [version]$versions[0].Name
+        if ($v.Major -ne 14) { throw "Unexpected MSVC tools version $v" }
+        # MSVC 14.30-14.49 are v143 (VS 2022); 14.50+ is v145 (VS 2026).
+        $toolset = switch ($v.Minor) { { $_ -ge 50 } { 'v145'; break } { $_ -ge 30 } { 'v143'; break } default { throw "MSVC $v is too old" } }
+        Write-Host "VC tools $v -> PlatformToolset=$toolset"
         echo "value=$toolset" >> $env:GITHUB_OUTPUT
 
     - name: Build ARM64
@@ -114,69 +82,99 @@ jobs:
     - name: Build x64
       run: msbuild "WARP!.sln" /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=${{ steps.toolset.outputs.value }} /m
 
-    # ENG-1: C++ unit tests (store, API, canonicalizers, capture rules, concurrency stress).
-    - name: Build C++ unit tests (x64)
-      run: msbuild tests\WarpTests.vcxproj /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=${{ steps.toolset.outputs.value }} /m
-
-    - name: Native regressions and signal quality gates (x64)
-      timeout-minutes: 20
+    - name: Check the build output (runtime, C++ runtime, models next to WARP!.exe)
       shell: pwsh
       run: |
-        python tests\eval\signal_quality.py --native-bin build\tests\x64\Release\WarpTests.exe --output-dir build\signal-quality
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        # Exercise the optional encoder path against the same evidence, using the
-        # model bundle already downloaded above. No Qwen/refiner is enabled.
-        python tests\eval\signal_quality.py --native-bin build\tests\x64\Release\WarpTests.exe --models-dir models --output-dir build\signal-quality\granite
+        foreach ($arch in 'ARM64', 'x64') {
+          $out = "$arch/Release"
+          foreach ($f in 'WARP!.exe', 'llama.dll', 'mtmd.dll', 'ggml.dll', 'ggml-base.dll', 'libomp.dll', 'msvcp140.dll', 'vcruntime140.dll',
+                         'models/qwen3.5-2b/Qwen3.5-2B-Q4_K_M.gguf', 'models/qwen3.5-2b/mmproj-F16.gguf') {
+            if (!(Test-Path "$out/$f")) { throw "$arch build output lacks $f" }
+          }
+          if (!(Get-ChildItem "$out/ggml-cpu*.dll")) { throw "$arch build output lacks a ggml CPU back end" }
+        }
+        if (!(Test-Path 'x64/Release/vcruntime140_1.dll')) { throw 'x64 build output lacks vcruntime140_1.dll' }
+
+    - name: Build the C++ tests (x64)
+      run: msbuild tests\WarpTests.vcxproj /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=${{ steps.toolset.outputs.value }} /m
+
+    - name: C++ tests - deterministic suites
+      timeout-minutes: 30
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force build/test-results | Out-Null
+        # Without WARP_TEST_APPDIR the real-model suite reports itself as skipped here; it runs next.
+        build\tests\x64\Release\WarpTests.exe /timeout 1500 /report build\test-results\native.json
         exit $LASTEXITCODE
 
-    - name: Upload signal quality evidence
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: signal-quality-x64
-        path: build/signal-quality/
-        if-no-files-found: warn
+    - name: C++ tests - real model (Qwen3.5-0.8B on one processor)
+      timeout-minutes: 60
+      shell: pwsh
+      env:
+        WARP_TEST_REQUIRE_MODELS: '1'
+        WARP_TEST_MODEL: qwen3.5-0.8b
+      run: |
+        $env:WARP_TEST_APPDIR = (Resolve-Path 'x64/Release').Path
+        build\tests\x64\Release\WarpTests.exe /filter Model. /timeout 3300 /report build\test-results\native-model.json
+        exit $LASTEXITCODE
 
     - name: Phase C synthetic search and grounding gates
       timeout-minutes: 30
       shell: pwsh
-      env:
-        EVALUATE_SLM: ${{ inputs.evaluate_slm }}
       run: |
-        $arguments = @('tests\eval\phase_c_quality.py', '--native-bin', 'build\tests\x64\Release\WarpTests.exe',
-                       '--output-dir', 'build\phase-c-quality')
-        if ($env:EVALUATE_SLM -eq 'true') { $arguments += @('--with-slm', '--models-dir', 'models') }
-        python @arguments
+        python tests\eval\phase_c_quality.py --native-bin build\tests\x64\Release\WarpTests.exe --output-dir build\phase-c-quality
         exit $LASTEXITCODE
 
-    - name: Upload Phase C evidence
+    - name: Summary quality gates (labeled corpus, Qwen3.5-0.8B)
+      timeout-minutes: 45
+      shell: pwsh
+      run: |
+        python tests\eval\summary_quality.py --warp-exe "x64\Release\WARP!.exe" --model qwen3.5-0.8b --output build\summary-quality\qwen3.5-0.8b.json
+        exit $LASTEXITCODE
+
+    - name: Summary quality (labeled corpus, Qwen3.5-2B)
+      if: ${{ inputs.evaluate_2b }}
+      timeout-minutes: 90
+      shell: pwsh
+      run: |
+        python tests\eval\summary_quality.py --warp-exe "x64\Release\WARP!.exe" --model qwen3.5-2b --output build\summary-quality\qwen3.5-2b.json
+        exit $LASTEXITCODE
+
+    - name: Upload test and quality evidence
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: phase-c-quality-x64
-        path: build/phase-c-quality/
+        name: quality-evidence-x64
+        path: |
+          build/test-results/
+          build/phase-c-quality/
+          build/summary-quality/
         if-no-files-found: warn
 
-    # ENG-3: start the real binary headless against a temp data directory, query the live pipe
-    # (including as a filtered, medium-integrity "standard user" client), drive scripted activity,
-    # then stop it through its shutdown event.
+    # Start the real binary headless against a temp data directory with the default model, query the
+    # live pipe (also as a filtered, medium-integrity "standard user" client), register a document as
+    # recently opened and wait for its summary, then stop WARP through its shutdown event.
+    - name: Install Python test dependencies
+      run: python -m pip install --quiet --disable-pip-version-check -r tests/requirements.txt
+
     - name: Integration test - headless WARP + live API (x64)
-      timeout-minutes: 15
+      timeout-minutes: 30
       shell: pwsh
       run: |
-        python -m pip install --quiet --disable-pip-version-check -r tests/requirements.txt
-        # The first-run consent dialog would block a headless start; acknowledge it for the CI user.
-        New-Item -Path 'HKCU:\Software\WARP' -Force | Out-Null
-        New-ItemProperty -Path 'HKCU:\Software\WARP' -Name ConsentAcknowledged -Value 1 -PropertyType DWord -Force | Out-Null
+        # The first-run disclosure would block a headless start; acknowledge it for the CI user.
+        # (Never `New-Item -Force` on an existing key: it would recreate it without its values.)
+        if (-not (Test-Path 'HKCU:\Software\WARP')) { New-Item -Path 'HKCU:\Software\WARP' | Out-Null }
+        New-ItemProperty -Path 'HKCU:\Software\WARP' -Name ConsentAcknowledgedV7 -Value 1 -PropertyType DWord -Force | Out-Null
         New-ItemProperty -Path 'HKCU:\Software\WARP' -Name EncryptDataDir -Value 0 -PropertyType DWord -Force | Out-Null
         $data = Join-Path $env:RUNNER_TEMP 'warp-data'
         $exe = (Resolve-Path 'x64/Release/WARP!.exe').Path
         $proc = Start-Process -FilePath $exe -ArgumentList @('--headless', '--data-dir', "`"$data`"") -PassThru
         $env:WARP_LIVE_API = '1'
         $env:WARP_PID = "$($proc.Id)"
+        $env:WARP_LIVE_REQUIRE_MODEL = '1'
         $rc = 1
         try {
-          python -m pytest tests/python/test_live_api.py -m live -v -rA --tb=short
+          python -m pytest tests/python/test_live_api.py -c tests/pytest.ini --rootdir tests -m live -v -rA --tb=short
           $rc = $LASTEXITCODE
           Write-Host '----- WARP!.exe --status (CLI against the running instance)'
           $statusOut = Join-Path $env:RUNNER_TEMP 'warp-status.json'
@@ -191,8 +189,8 @@ jobs:
             $evt.Dispose()
           }
           catch { Write-Host "shutdown event not available: $($_.Exception.Message)" }
-          if (-not $proc.WaitForExit(30000)) {
-            Write-Host '::error::WARP did not exit within 30 s of the shutdown request'
+          if (-not $proc.WaitForExit(60000)) {
+            Write-Host '::error::WARP did not exit within 60 s of the shutdown request'
             Stop-Process -Id $proc.Id -Force
             if ($rc -eq 0) { $rc = 1 }
           }
@@ -204,86 +202,34 @@ jobs:
         }
         exit $rc
 
-    - name: Build x86
-      run: msbuild "WARP!.sln" /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=${{ steps.toolset.outputs.value }} /m
-
     - name: Stage artifacts
       shell: pwsh
       run: |
-        # x64 and ARM64 ship the LLM polishing layer -- bundled
-        # Qwen3-0.6B + onnxruntime-genai.dll are required and the
-        # staging step fails if either is missing.  x86 ships without
-        # the polisher (the ORT-GenAI NuGet has no win-x86 binaries),
-        # so its staging skips both.
-        $platforms = @(
-          @{ arch = "ARM64"; src = "ARM64/Release"; hasLlm = $true  },
-          @{ arch = "x64";   src = "x64/Release";   hasLlm = $true  },
-          @{ arch = "x86";   src = "Release";       hasLlm = $false }
-        )
-
-        # Apache-2.0 text for the bundled models' license (best effort; NOTICE.md links it too).
+        # Apache-2.0 text for the Qwen3.5 models (NOTICE.md links it too).
         $apacheText = Join-Path $env:RUNNER_TEMP 'Apache-2.0.txt'
-        try { Invoke-WebRequest -Uri 'https://www.apache.org/licenses/LICENSE-2.0.txt' -OutFile $apacheText -TimeoutSec 60 }
-        catch { Write-Host "::warning::Apache-2.0 license text could not be downloaded: $($_.Exception.Message)"; $apacheText = $null }
-
-        foreach ($p in $platforms) {
-          $staging = "artifacts/$($p.arch)/WARP"
-          New-Item -ItemType Directory -Path $staging -Force | Out-Null
-          New-Item -ItemType Directory -Path "$staging/models" -Force | Out-Null
-          Copy-Item "$($p.src)/WARP!.exe" "$staging/WARP!.exe" -Force
-          Copy-Item "$($p.src)/onnxruntime.dll" "$staging/onnxruntime.dll" -Force
-
-          # Granite embedding model.  Required on every platform -- the
-          # post-build target copies the whole models/granite/ subtree
-          # into $(OutDir), so failing here means the download step
-          # never populated it.
-          $granite = "$($p.src)/models/granite"
-          if (!(Test-Path $granite)) {
-            throw "Missing $granite -- the granite-embedding-small-english-r2 model subtree is mandatory for $($p.arch) but was not staged into the build output.  The 'Download sentence-encoder model' step should have populated models/granite/."
+        Invoke-WebRequest -Uri 'https://www.apache.org/licenses/LICENSE-2.0.txt' -OutFile $apacheText -TimeoutSec 60
+        foreach ($arch in 'ARM64', 'x64') {
+          $src = "$arch/Release"
+          $staging = "artifacts/$arch/WARP"
+          New-Item -ItemType Directory -Path "$staging/models/qwen3.5-2b" -Force | Out-Null
+          Copy-Item "$src/WARP!.exe" $staging -Force
+          # llama.cpp runtime (every ggml CPU back end: x64 picks the best one for the processor at run time)
+          # and the C++ runtime those DLLs need (WARP!.exe itself links it statically).
+          foreach ($f in 'llama.dll', 'mtmd.dll', 'ggml.dll', 'ggml-base.dll', 'libomp.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            if (Test-Path "$src/$f") { Copy-Item "$src/$f" $staging -Force }
           }
-          Copy-Item $granite "$staging/models/granite" -Recurse -Force
-          Write-Host "Bundled granite-embedding-small-english-r2 into $staging/models/granite"
-
-          if ($p.hasLlm) {
-            # Required: ORT-GenAI runtime + Qwen3-0.6B model subtree.
-            $genaiDll = "$($p.src)/onnxruntime-genai.dll"
-            if (!(Test-Path $genaiDll)) {
-              throw "Missing $genaiDll -- the LLM polishing layer is mandatory for $($p.arch) but its runtime DLL was not produced by the build."
-            }
-            Copy-Item $genaiDll "$staging/onnxruntime-genai.dll" -Force
-
-            $qwen = "$($p.src)/models/qwen"
-            if (!(Test-Path $qwen)) {
-              throw "Missing $qwen -- the Qwen3-0.6B model subtree is mandatory for $($p.arch) but was not staged into the build output.  The 'Download LLM polishing model' step should have populated models/qwen/."
-            }
-            Copy-Item $qwen "$staging/models/qwen" -Recurse -Force
-            Write-Host "Bundled Qwen3-0.6B model into $staging/models/qwen"
-          }
-          else {
-            # x86: explicitly skip the LLM artefacts even if the
-            # post-build target somehow copied them (defence in depth).
-            Write-Host "Skipping Qwen model bundle for $($p.arch) (LLM polishing layer unavailable on this platform)"
-          }
-
-          Copy-Item "WARP - Readme.txt" "$staging/WARP - Readme.txt" -Force
-          Copy-Item "NOTICE.md" "$staging/NOTICE.md" -Force
-          Copy-Item "API.md" "$staging/API.md" -Force
-          Copy-Item "SCHEMA.md" "$staging/SCHEMA.md" -Force
-
-          # Upstream license files (ENG-5 / SEC-2): ONNX Runtime packages, Apache-2.0 for the models.
+          Copy-Item "$src/ggml-cpu*.dll" $staging -Force
+          # The default model (Qwen3.5-2B + vision projector). The 0.8B model is an optional download:
+          #   scripts\fetch_models.ps1 -Only qwen3.5-0.8b, then copy models\qwen3.5-0.8b next to WARP!.exe.
+          Copy-Item "$src/models/qwen3.5-2b/*.gguf" "$staging/models/qwen3.5-2b" -Force
+          foreach ($doc in 'README.md', 'ARCHITECTURE.md', 'API.md', 'SCHEMA.md', 'NOTICE.md', 'WARP - Readme.txt') { Copy-Item $doc $staging -Force }
           $lic = "$staging/licenses"
           New-Item -ItemType Directory -Path $lic -Force | Out-Null
-          $ortVersion = if ($p.arch -eq 'x86') { '1.22.0' } else { '1.23.0' }
-          $pkgs = @(@{ dir = "../packages/Microsoft.ML.OnnxRuntime.$ortVersion"; prefix = 'onnxruntime' })
-          if ($p.hasLlm) { $pkgs += @{ dir = '../packages/Microsoft.ML.OnnxRuntimeGenAI.0.14.1'; prefix = 'onnxruntime-genai' } }
-          foreach ($pkg in $pkgs) {
-            if (!(Test-Path $pkg.dir)) { Write-Host "::warning::$($pkg.dir) not found; its license files are not bundled"; continue }
-            Get-ChildItem $pkg.dir -File | Where-Object { $_.Name -match '^(LICENSE|ThirdPartyNotices)' } | ForEach-Object {
-              Copy-Item $_.FullName (Join-Path $lic "$($pkg.prefix)-$($_.Name)") -Force
-            }
-          }
-          if ($apacheText) { Copy-Item $apacheText "$lic/Apache-2.0.txt" -Force }
-          Write-Host "Staged $($p.arch): $staging"
+          Copy-Item 'third_party/llama.cpp/LICENSE' "$lic/llama.cpp-MIT.txt" -Force
+          Copy-Item "runtime/llama/$arch/LICENSE-LLVM-OpenMP" "$lic/LLVM-OpenMP-Apache-2.0-with-LLVM-exception.txt" -Force
+          Copy-Item $apacheText "$lic/Qwen3.5-Apache-2.0.txt" -Force
+          Write-Host "Staged $arch"
+          Get-ChildItem $staging -Recurse -File | ForEach-Object { '{0,14:N0}  {1}' -f $_.Length, $_.FullName.Substring((Resolve-Path $staging).Path.Length + 1) }
         }
 
     - name: Sign WARP binaries (only when a signing certificate is configured)
@@ -316,7 +262,7 @@ jobs:
     - name: Write SHA256SUMS
       shell: pwsh
       run: |
-        foreach ($arch in 'ARM64', 'x64', 'x86') {
+        foreach ($arch in 'ARM64', 'x64') {
           $root = (Resolve-Path "artifacts/$arch/WARP").Path
           $lines = Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
                    Sort-Object FullName | ForEach-Object {
@@ -327,41 +273,25 @@ jobs:
           Write-Host "${arch}: $($lines.Count) files hashed"
         }
 
-    - name: Upload ARM64 zip
+    - name: Upload ARM64 package
       uses: actions/upload-artifact@v4
       with:
         name: WARP-${{ steps.branch.outputs.label }}-ARM64
         path: artifacts/ARM64
         if-no-files-found: error
+        compression-level: 0
 
-    - name: Upload x64 zip
+    - name: Upload x64 package
       uses: actions/upload-artifact@v4
       with:
         name: WARP-${{ steps.branch.outputs.label }}-x64
         path: artifacts/x64
         if-no-files-found: error
+        compression-level: 0
 
-    - name: Upload x86 zip
-      uses: actions/upload-artifact@v4
-      with:
-        name: WARP-${{ steps.branch.outputs.label }}-x86
-        path: artifacts/x86
-        if-no-files-found: error
-
-  # ----------------------------------------------------------------
-  # Python test suite (TEST_PLAN.md L1 + L1-property + L2 layers).
-  #
-  # Runs in parallel with `build` since it has no MSBuild / model-file
-  # dependency -- only Python + pytest + hypothesis (installed in
-  # ~5 s).  Full pytest suite completes in < 10 s.  Fully local: no
-  # cloud LLM, no API key, no model download.
-  #
-  # Trigger independently:
-  #   .\tests\run_tests.ps1                # everything
-  #   .\tests\run_tests.ps1 -Layer l1      # just L1
-  #   python tests/run_tests.py --list     # discovery
-  # ----------------------------------------------------------------
-  tests:
+  # Python tests that need no build (catalog and corpus integrity, evaluation scoring rules, the
+  # Phase C evaluator's own checks). Runs in parallel with `build` in well under a minute.
+  python-tests:
     runs-on: windows-latest
 
     steps:
@@ -376,20 +306,7 @@ jobs:
         cache-dependency-path: tests/requirements.txt
 
     - name: Install test dependencies
-      run: |
-        python -m pip install --quiet --disable-pip-version-check -r tests/requirements.txt
+      run: python -m pip install --quiet --disable-pip-version-check -r tests/requirements.txt
 
-    - name: Run L1 deterministic tests
-      run: python tests/run_tests.py --tier python --layer l1
-
-    - name: Run L1 property-based tests (Hypothesis)
-      run: python tests/run_tests.py --tier python --layer l1_property
-
-    - name: Run L2 model-contract + adversarial tests
-      run: python tests/run_tests.py --tier python --layer l2
-
-    - name: Run L3 eval / quality tests
-      run: python tests/run_tests.py --tier python --layer l3
-
-    - name: Run legacy standalone scripts (regression smoke)
-      run: python tests/run_tests.py --tier scripts
+    - name: Run the deterministic Python tests
+      run: python tests/run_tests.py

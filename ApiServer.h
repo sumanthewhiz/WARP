@@ -1,22 +1,15 @@
 #pragma once
-// ApiServer — local consumer API (replaces QueryApi).
+// ApiServer - WARP's local consumer API (v3).
 //
-// Gap-analysis fixes:
-//   API-1  explicit pipe DACL (user + SYSTEM + Administrators, network denied, medium label),
-//          PIPE_REJECT_REMOTE_CLIENTS, FILE_FLAG_FIRST_PIPE_INSTANCE squatting detection,
-//          caller identification (PID / session / image) with policy allow-lists and scopes.
-//   API-2  ERROR_PIPE_CONNECTED / ERROR_NO_DATA handled; listeners are re-armed before dispatch.
-//   API-3  requests read in a loop (ERROR_MORE_DATA) up to 1 MiB, structured `request_too_large`.
-//   API-4  strict JSON parsing (WarpJson), canonical keys, caller keys echoed verbatim,
-//          `unknown_op` instead of a raw-event dump.
-//   API-5  bounded worker pool, per-connection deadlines, hard row limits with cursors,
-//          exception guard, in-flight requests drained on Stop().
-//   API-6  v2 ops: ScoreEntities, TopEntities, GetCurrentContext, QueryTimeline, SearchActivity,
-//          GetWorkThreads, GetRelated, GetChanges, WaitForChanges, GetStatus, Purge, Pause, Resume.
-//   API-7  `api_version` on every response, one compliant JSON writer, documented limits.
+// Transport: a message-mode named pipe per interactive session, \\.\pipe\WarpFileActivityAPI-<SessionId>,
+// with an explicit DACL (owning user, SYSTEM and Administrators; network denied; medium mandatory
+// label), PIPE_REJECT_REMOTE_CLIENTS, FILE_FLAG_FIRST_PIPE_INSTANCE squatting detection, caller
+// identification (PID / session / image) with policy allow-lists and scopes, a bounded worker pool,
+// per-connection deadlines and 1 MiB request limit. One JSON object per message.
 //
-// Pipes: the legacy name \\.\pipe\WarpFileActivityAPI (served to clients in the same session)
-// and the per-session name \\.\pipe\WarpFileActivityAPI-<SessionId> (preferred).
+// Operations (see API.md): Ping, GetStatus, QueryActivity, GetSubjectSummaries, SearchActivity,
+// GetContextSummary, ListContextSummaries, WaitForChanges, GetSearchContext, ScoreCandidates,
+// Purge, Pause, Resume.
 
 #include <windows.h>
 #include <atomic>
@@ -24,6 +17,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -31,12 +25,9 @@
 
 #include "Json.h"
 #include "ContextIntelligence.h"
-#include <map>
 
 class ActivityStore;
-class EntityStore;
-class HistoryEngine;
-class ContextInference;
+class SummaryEngine;
 
 struct ApiClient
 {
@@ -44,7 +35,7 @@ struct ApiClient
     DWORD        pid = 0;
     DWORD        sessionId = 0;
     std::wstring exePath;
-    bool         activityScope = true;  // may read titles / URLs / paths / timeline
+    bool         activityScope = true;  // may read titles / URLs / paths / summaries
     bool         controlScope = false;  // may Purge / Pause / Resume
 
     static ApiClient InProcess();
@@ -53,19 +44,19 @@ struct ApiClient
 class ApiServer
 {
 public:
-    static constexpr int kApiVersion = 2;
+    static constexpr int kApiVersion = 3;
     static constexpr size_t kMaxRequestBytes = 1024 * 1024;
 
     struct Deps
     {
-        ActivityStore*    store = nullptr;
-        EntityStore*      entities = nullptr;
-        HistoryEngine*    history = nullptr;
-        ContextInference* context = nullptr;
-        // Writes extra members (monitor health, presence, models) into the open GetStatus object.
+        ActivityStore* store = nullptr;
+        SummaryEngine* engine = nullptr;
+        // Current presence state ("active", "passive", "away", ...) for the search context.
+        std::function<std::string()> presence;
+        // Writes extra members (capture health, CPU limit, ...) into the open GetStatus object.
         // `full` is true for WARP's own CLI / tray: only then may paths and error texts be included.
         std::function<void(WarpJson::Writer&, bool full)> statusProvider;
-        // Pause capture until `untilUtc` (INT64_MAX = until resumed, 0 = resume now). Returns false if locked by policy.
+        // Pause capture until `untilUtc` (INT64_MAX = until resumed, 0 = resume now). False if locked by policy.
         std::function<bool(int64_t untilUtc)> setPaused;
         std::string productVersion;
     };
@@ -74,8 +65,7 @@ public:
     {
         uint64_t requests = 0, errors = 0, rejected = 0, busy = 0;
         int      activeConnections = 0;
-        bool     legacyPipeOwned = false;
-        bool     sessionPipeOwned = false;
+        bool     pipeOwned = false;
     };
 
     ApiServer();
@@ -90,15 +80,13 @@ public:
     std::string Handle(const std::string& requestUtf8, const ApiClient& client);
     Stats GetStats() const;
 
-    static const wchar_t* LegacyPipeName() { return L"\\\\.\\pipe\\WarpFileActivityAPI"; }
-    static std::wstring   SessionPipeName(DWORD sessionId);
+    static std::wstring SessionPipeName(DWORD sessionId);
 
 private:
     friend struct ApiServerPipeTest;
     struct Listener
     {
         std::wstring name;
-        bool         legacy = false;
         HANDLE       pipe = INVALID_HANDLE_VALUE;
         HANDLE       evt = nullptr;
         OVERLAPPED   ov = {};
@@ -115,22 +103,16 @@ private:
     void Serve(HANDLE pipe, Listener* l);
     bool ReadMessage(HANDLE pipe, HANDLE evt, std::string& out, DWORD timeoutMs, bool& tooLarge);
     bool WriteMessage(HANDLE pipe, HANDLE evt, const std::string& data, DWORD timeoutMs);
-    ApiClient IdentifyClient(HANDLE pipe, bool legacy, std::string& rejectCode);
+    ApiClient IdentifyClient(HANDLE pipe, std::string& rejectCode);
 
     // ---- request handlers (return complete JSON documents) ----
     std::string Dispatch(const WarpJson::Value& req, const ApiClient& c);
-    std::string RawEvents(const WarpJson::Value& req, const ApiClient& c);
-    std::string QueryInferences(const WarpJson::Value& req);
-    std::string GetInferenceDeltas(const WarpJson::Value& req);
-    std::string ScoreEntities(const WarpJson::Value& req, const ApiClient& c);
-    std::string TopEntities(const WarpJson::Value& req, const ApiClient& c);
+    std::string QueryActivity(const WarpJson::Value& req);
+    std::string GetSubjectSummaries(const WarpJson::Value& req);
     std::string SearchActivity(const WarpJson::Value& req);
-    std::string GetChanges(const WarpJson::Value& req, const ApiClient& c);
+    std::string GetContextSummary(const WarpJson::Value& req);
+    std::string ListContextSummaries(const WarpJson::Value& req);
     std::string WaitForChanges(const WarpJson::Value& req);
-    std::string QueryTimeline(const WarpJson::Value& req);
-    std::string GetWorkThreads(const WarpJson::Value& req);
-    std::string GetRelated(const WarpJson::Value& req);
-    std::string GetCurrentContext(const WarpJson::Value& req);
     std::string GetSearchContext(const WarpJson::Value& req);
     std::string ScoreCandidates(const WarpJson::Value& req);
     std::string GetStatus(const ApiClient& c);
@@ -139,14 +121,12 @@ private:
 
     static std::string Error(const char* code, const std::string& message,
                              const WarpJson::Value& details = WarpJson::Value());
-    static std::string WithApiVersion(const std::string& jsonObject);
 
     Deps m_deps;
     std::atomic<bool> m_running{ false };
     HANDLE m_stopEvent = nullptr;
     std::thread m_acceptThread;
     std::vector<std::thread> m_workers;
-    Listener m_legacy;
     Listener m_session;
     PSECURITY_DESCRIPTOR m_sd = nullptr;
     int64_t m_startedUtc = 0;

@@ -43,7 +43,8 @@ namespace
         Bool,
         Int,
         Int64,
-        List
+        List,
+        String
     };
 
     // How list entries are normalized on load.
@@ -64,6 +65,7 @@ namespace
         int WarpSettings::*                       pInt;
         int64_t WarpSettings::*                   pInt64;
         std::vector<std::wstring> WarpSettings::* pList;
+        std::string WarpSettings::*               pString;
         int                                       minValue;
         int                                       maxValue;
         ListKind                                  listKind;
@@ -71,23 +73,28 @@ namespace
 
     constexpr ValueDef BoolValue(const wchar_t* name, bool WarpSettings::* member)
     {
-        return { name, Kind::Bool, member, nullptr, nullptr, nullptr, 0, 1, ListKind::NotList };
+        return { name, Kind::Bool, member, nullptr, nullptr, nullptr, nullptr, 0, 1, ListKind::NotList };
     }
 
     constexpr ValueDef IntValue(const wchar_t* name, int WarpSettings::* member, int minValue, int maxValue)
     {
-        return { name, Kind::Int, nullptr, member, nullptr, nullptr, minValue, maxValue, ListKind::NotList };
+        return { name, Kind::Int, nullptr, member, nullptr, nullptr, nullptr, minValue, maxValue, ListKind::NotList };
     }
 
     constexpr ValueDef Int64Value(const wchar_t* name, int64_t WarpSettings::* member)
     {
-        return { name, Kind::Int64, nullptr, nullptr, member, nullptr, 0, 0, ListKind::NotList };
+        return { name, Kind::Int64, nullptr, nullptr, member, nullptr, nullptr, 0, 0, ListKind::NotList };
     }
 
     constexpr ValueDef ListValue(const wchar_t* name, std::vector<std::wstring> WarpSettings::* member,
                                  ListKind listKind)
     {
-        return { name, Kind::List, nullptr, nullptr, nullptr, member, 0, 0, listKind };
+        return { name, Kind::List, nullptr, nullptr, nullptr, member, nullptr, 0, 0, listKind };
+    }
+
+    constexpr ValueDef StringValue(const wchar_t* name, std::string WarpSettings::* member)
+    {
+        return { name, Kind::String, nullptr, nullptr, nullptr, nullptr, member, 0, 0, ListKind::NotList };
     }
 
     // Registry value names, types and clamping ranges. Order is the Describe() order.
@@ -111,17 +118,25 @@ namespace
         ListValue(L"ExcludedPathPrefixes",        &WarpSettings::excludedPathPrefixes,  ListKind::PathPrefixes),
         ListValue(L"UrlQueryAllowlist",           &WarpSettings::urlQueryAllowlist,     ListKind::Text),
         IntValue(L"RawRetentionDays",             &WarpSettings::rawRetentionDays,      1, 3650),
-        IntValue(L"EntityRetentionDays",          &WarpSettings::entityRetentionDays,   7, 3650),
+        IntValue(L"SummaryRetentionDays",         &WarpSettings::summaryRetentionDays,  7, 3650),
         IntValue(L"AwayAfterSeconds",             &WarpSettings::awayAfterSeconds,      30, 86400),
-        BoolValue(L"LlmEnabled",                  &WarpSettings::llmEnabled),
-        BoolValue(L"ContextModelEnabled",         &WarpSettings::contextModelEnabled),
-        BoolValue(L"LlmAllowedOnBattery",         &WarpSettings::llmAllowedOnBattery),
-        IntValue(L"ContextCadenceSeconds",        &WarpSettings::contextCadenceSeconds, 15, 3600),
+        BoolValue(L"SummariesEnabled",            &WarpSettings::summariesEnabled),
+        StringValue(L"SummaryModel",              &WarpSettings::summaryModel),
+        BoolValue(L"SummarizeOnBattery",          &WarpSettings::summarizeOnBattery),
+        BoolValue(L"SummarizeDocuments",          &WarpSettings::summarizeDocuments),
+        BoolValue(L"SummarizeImages",             &WarpSettings::summarizeImages),
+        BoolValue(L"SummarizeWebPages",           &WarpSettings::summarizeWebPages),
+        BoolValue(L"SummarizeApps",               &WarpSettings::summarizeApps),
+        IntValue(L"MaxDocumentChars",             &WarpSettings::maxDocumentChars,      500, 16000),
+        IntValue(L"WebPageDwellSeconds",          &WarpSettings::webPageDwellSeconds,   3, 600),
+        IntValue(L"ContextRefreshMinutes",        &WarpSettings::contextRefreshMinutes, 0, 1440),
+        IntValue(L"ModelIdleSeconds",             &WarpSettings::modelIdleSeconds,      30, 86400),
+        IntValue(L"CpuCore",                      &WarpSettings::cpuCore,               -1, 63),
         BoolValue(L"ApiAllowAppContainerClients", &WarpSettings::apiAllowAppContainerClients),
         ListValue(L"ApiAllowedClients",           &WarpSettings::apiAllowedClients,     ListKind::ExeNames),
         ListValue(L"ApiActivityClients",          &WarpSettings::apiActivityClients,    ListKind::ExeNames),
         BoolValue(L"ApiRestrictActivityScope",    &WarpSettings::apiRestrictActivityScope),
-        BoolValue(L"ConsentAcknowledged",         &WarpSettings::consentAcknowledged),
+        BoolValue(L"ConsentAcknowledgedV7",       &WarpSettings::consentAcknowledged),   // WARP 7 disclosure (content is summarized)
         Int64Value(L"PausedUntilUtc",             &WarpSettings::pausedUntilUtc),
         IntValue(L"LogLevel",                     &WarpSettings::logLevel,              0, 3),
     };
@@ -610,6 +625,18 @@ namespace
     // Applies one registry value to 's'. Returns true if a valid value was present.
     bool ReadValue(HKEY key, const ValueDef& def, WarpSettings& s)
     {
+        if (def.kind == Kind::String)
+        {
+            wchar_t buf[128] = {};
+            DWORD cb = sizeof(buf);
+            if (RegGetValueW(key, nullptr, def.name, RRF_RT_REG_SZ, nullptr, buf, &cb) != ERROR_SUCCESS) return false;
+            std::wstring v = Trimmed(buf, false);
+            std::string lower;
+            for (wchar_t c : v) lower.push_back((char)towlower(c < 128 ? c : L'?'));
+            if (def.pString == &WarpSettings::summaryModel && lower != "qwen3.5-2b" && lower != "qwen3.5-0.8b") return false;
+            (s.*def.pString) = lower;
+            return true;
+        }
         if (def.kind == Kind::List)
         {
             std::vector<std::wstring> raw;
@@ -632,6 +659,7 @@ namespace
             (s.*def.pInt64) = (value < 0) ? 0 : value;   // PausedUntilUtc: negative => not paused
             break;
         case Kind::List:
+        case Kind::String:
             break;
         }
         return true;
@@ -767,7 +795,7 @@ bool Settings::SetPausedUntil(int64_t utc)
 
 bool Settings::SetConsentAcknowledged(bool v)
 {
-    return SetBool(L"ConsentAcknowledged", v);
+    return SetBool(L"ConsentAcknowledgedV7", v);
 }
 
 bool Settings::SetBool(const wchar_t* valueName, bool v)
@@ -786,6 +814,14 @@ bool Settings::SetInt(const wchar_t* valueName, int v)
     return CommitUserValue(*this, *def, REG_DWORD, &data, static_cast<DWORD>(sizeof(data)));
 }
 
+bool Settings::SetString(const wchar_t* valueName, const std::string& v)
+{
+    const ValueDef* def = FindValue(valueName, Kind::String);
+    if (def == nullptr || v.size() > 100) return false;
+    if (def->pString == &WarpSettings::summaryModel && v != "qwen3.5-2b" && v != "qwen3.5-0.8b") return false;
+    const std::wstring data(v.begin(), v.end());
+    return CommitUserValue(*this, *def, REG_SZ, data.c_str(), static_cast<DWORD>((data.size() + 1) * sizeof(wchar_t)));
+}
 bool Settings::SetList(const wchar_t* valueName, const std::vector<std::wstring>& v)
 {
     const ValueDef* def = FindValue(valueName, Kind::List);
@@ -918,6 +954,9 @@ std::vector<std::pair<std::wstring, std::wstring>> Settings::Describe() const
             break;
         case Kind::List:
             value = Join(m_s.*def.pList, L';');
+            break;
+        case Kind::String:
+            value.assign((m_s.*def.pString).begin(), (m_s.*def.pString).end());
             break;
         }
         if (ContainsName(m_locked, def.name)) value += L" (policy)";

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  WarpTests: C++ unit tests for WARP's storage, API, canonicalization and capture rules
-  (gap analysis ENG-1). Not part of WARP!.sln on purpose; build and run it with
-      msbuild tests\WarpTests.vcxproj /p:Configuration=Release /p:Platform=x64
-      build\tests\x64\Release\WarpTests.exe   (options: /filter Store. /timeout 600 /list)
-  Product sources include the real context composer. ONNX Runtime is linked, but models
-  and live collectors are not started by the deterministic regression/replay suite.
+  WarpTests: C++ tests for WARP (see tests\README.md). Not part of WARP!.sln on purpose; build and run with
+      msbuild tests\WarpTests.vcxproj /p:Configuration=Release /p:Platform=ARM64   (or x64)
+      build\tests\ARM64\Release\WarpTests.exe   (options: /filter Prompts. /timeout 900 /list /report out.json)
+  The test executable is also the worker it tests: like WARP!.exe it runs the content worker,
+  the inference worker and, for the sandbox tests, a test worker. Model tests run only when
+  WARP_TEST_APPDIR (or build\<platform>\Release) holds llama.dll and models\qwen3.5-*.
 -->
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
@@ -13,13 +13,13 @@
       <Configuration>Debug</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
-    <ProjectConfiguration Include="Release|x64">
-      <Configuration>Release</Configuration>
-      <Platform>x64</Platform>
-    </ProjectConfiguration>
     <ProjectConfiguration Include="Debug|ARM64">
       <Configuration>Debug</Configuration>
       <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
     </ProjectConfiguration>
     <ProjectConfiguration Include="Release|ARM64">
       <Configuration>Release</Configuration>
@@ -32,10 +32,6 @@
     <ProjectGuid>{6e3f2b71-94c8-4d0b-b1a5-2f7c90d84e16}</ProjectGuid>
     <RootNamespace>WarpTests</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
-    <OrtPackage>$(MSBuildThisFileDirectory)..\..\packages\Microsoft.ML.OnnxRuntime.1.23.0</OrtPackage>
-    <GenAiPackage>$(MSBuildThisFileDirectory)..\..\packages\Microsoft.ML.OnnxRuntimeGenAI.0.14.1</GenAiPackage>
-    <OrtArch Condition="'$(Platform)'=='ARM64'">arm64</OrtArch>
-    <OrtArch Condition="'$(Platform)'!='ARM64'">x64</OrtArch>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">
@@ -62,28 +58,19 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <PreprocessorDefinitions>WARP_UNIT_TESTS;SQLITE_ENABLE_FTS5;SQLITE_ENABLE_MATH_FUNCTIONS;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..;$(OrtPackage)\build\native\include;$(GenAiPackage)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..;$(MSBuildThisFileDirectory)..\third_party\llama.cpp\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>$(OrtPackage)\runtimes\win-$(OrtArch)\native;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>onnxruntime.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
-    </Link>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="Exists('$(GenAiPackage)\runtimes\win-$(OrtArch)\native\onnxruntime-genai.lib')">
-    <ClCompile>
-      <PreprocessorDefinitions>WARP_HAS_ORT_GENAI;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <Link>
-      <AdditionalLibraryDirectories>$(GenAiPackage)\runtimes\win-$(OrtArch)\native;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>onnxruntime-genai.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <DelayLoadDLLs>onnxruntime-genai.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <AdditionalDependencies>shell32.lib;ole32.lib;oleaut32.lib;comctl32.lib;uiautomationcore.lib;windowscodecs.lib;xmllite.lib;propsys.lib;query.lib;version.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <ClCompile>
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
@@ -91,6 +78,7 @@
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -101,39 +89,48 @@
     <ClCompile Include="WarpTests.Main.cpp" />
     <ClCompile Include="WarpTests.Json.cpp" />
     <ClCompile Include="WarpTests.Canon.cpp" />
-    <ClCompile Include="WarpTests.Store.cpp" />
-    <ClCompile Include="WarpTests.Api.cpp" />
-    <ClCompile Include="WarpTests.Context.cpp" />
     <ClCompile Include="WarpTests.Evidence.cpp" />
     <ClCompile Include="WarpTests.Search.cpp" />
-    <!-- product code under test -->
+    <ClCompile Include="WarpTests.Worker.cpp" />
+    <ClCompile Include="WarpTests.CpuLimit.cpp" />
+    <ClCompile Include="WarpTests.Content.cpp" />
+    <ClCompile Include="WarpTests.Model.cpp" />
+    <ClCompile Include="WarpTests.Api.cpp" />
+    <ClCompile Include="WarpTests.Summary.cpp" />
+    <ClCompile Include="WarpTests.Prompts.cpp" />
+    <ClCompile Include="WarpTests.Store.cpp" />
+    <!-- product code under test (everything but WARP!.cpp) -->
     <ClCompile Include="..\ActivityStore.cpp" />
     <ClCompile Include="..\AddressBarReader.cpp" />
     <ClCompile Include="..\ApiServer.cpp" />
-    <ClCompile Include="..\ContextInference.cpp" />
+    <ClCompile Include="..\AppCatalog.cpp" />
+    <ClCompile Include="..\ContentExtract.cpp" />
     <ClCompile Include="..\ContextIntelligence.cpp" />
+    <ClCompile Include="..\CpuLimit.cpp" />
     <ClCompile Include="..\DesktopInfo.cpp" />
     <ClCompile Include="..\DocResolver.cpp" />
     <ClCompile Include="..\EntityKey.cpp" />
-    <ClCompile Include="..\EntityStore.cpp" />
     <ClCompile Include="..\EventContext.cpp" />
     <ClCompile Include="..\Evidence.cpp" />
     <ClCompile Include="..\FileCapture.cpp" />
     <ClCompile Include="..\FocusTracker.cpp" />
     <ClCompile Include="..\ForegroundChangeBroker.cpp" />
-    <ClCompile Include="..\HistoryEngine.cpp" />
+    <ClCompile Include="..\InferenceWorker.cpp" />
     <ClCompile Include="..\Json.cpp" />
     <ClCompile Include="..\Logger.cpp" />
-    <ClCompile Include="..\LlmSummarizer.cpp" />
     <ClCompile Include="..\OfficeMruReader.cpp" />
     <ClCompile Include="..\OneDriveMapper.cpp" />
     <ClCompile Include="..\PrintMonitor.cpp" />
     <ClCompile Include="..\RecentItemsWatcher.cpp" />
     <ClCompile Include="..\Settings.cpp" />
+    <ClCompile Include="..\SummaryEngine.cpp" />
+    <ClCompile Include="..\SummaryPrompts.cpp" />
+    <ClCompile Include="..\SummaryStore.cpp" />
     <ClCompile Include="..\SystemProcessClassifier.cpp" />
     <ClCompile Include="..\UrlCanonicalizer.cpp" />
     <ClCompile Include="..\UsnJournalReader.cpp" />
     <ClCompile Include="..\WebCapture.cpp" />
+    <ClCompile Include="..\WorkerIpc.cpp" />
     <ClCompile Include="..\ZoneIdentifier.cpp" />
     <ClCompile Include="..\sqlite3.c">
       <CompileAs>CompileAsC</CompileAs>
@@ -141,9 +138,9 @@
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
     </ClCompile>
   </ItemGroup>
+  <ItemGroup>
+    <!-- the embedded app catalog, exactly as WARP!.exe embeds it -->
+    <ResourceCompile Include="WarpTests.rc" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <Target Name="CopyTestRuntime" AfterTargets="Build">
-    <Copy SourceFiles="$(OrtPackage)\runtimes\win-$(OrtArch)\native\onnxruntime.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(GenAiPackage)\runtimes\win-$(OrtArch)\native\onnxruntime-genai.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(GenAiPackage)\runtimes\win-$(OrtArch)\native\onnxruntime-genai.dll')" />
-  </Target>
 </Project>

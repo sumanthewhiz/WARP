@@ -1,0 +1,4309 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "id": "file-explorer",
+      "name": "File Explorer",
+      "publisher": "Microsoft",
+      "category": "file-management",
+      "role": "app",
+      "exe": [
+        "explorer.exe"
+      ],
+      "aumid": [
+        "microsoft.windows.explorer"
+      ],
+      "brief": "File Explorer: the Windows file manager for browsing, opening, copying and organizing files and folders.",
+      "detailed": "File Explorer is the built-in Windows file manager for local drives, network shares and cloud folders. It is used to browse, search, preview, copy, move, rename and delete files and folders. It also handles compressed folders, file properties and sharing."
+    },
+    {
+      "id": "windows-settings",
+      "name": "Settings",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "systemsettings.exe"
+      ],
+      "aumid": [
+        "windows.immersivecontrolpanel_cw5n1h2txyewy"
+      ],
+      "brief": "Windows Settings: central app for configuring system, devices, network, accounts, privacy and updates.",
+      "detailed": "Settings is the main Windows configuration app. It covers display, sound, Bluetooth and devices, network, personalization, apps, accounts, time and language, accessibility, privacy and Windows Update."
+    },
+    {
+      "id": "task-manager",
+      "name": "Task Manager",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "taskmgr.exe"
+      ],
+      "brief": "Task Manager: Windows tool for viewing and ending running apps, processes and services and checking performance.",
+      "detailed": "Task Manager shows running apps, background processes and services along with their CPU, memory, disk, network and GPU use. It is used to end unresponsive programs, review performance graphs and manage startup apps."
+    },
+    {
+      "id": "control-panel",
+      "name": "Control Panel",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "control.exe"
+      ],
+      "aumid": [
+        "microsoft.windows.controlpanel"
+      ],
+      "brief": "Control Panel: classic Windows interface for system, hardware, program and network settings.",
+      "detailed": "Control Panel is the classic Windows settings interface. It provides access to programs and features, devices and printers, network and sharing, user accounts, power options, administrative tools and other legacy configuration pages."
+    },
+    {
+      "id": "snipping-tool",
+      "name": "Snipping Tool",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "snippingtool.exe",
+        "screensketch.exe",
+        "screenclippinghost.exe"
+      ],
+      "aumid": [
+        "microsoft.screensketch_8wekyb3d8bbwe"
+      ],
+      "brief": "Snipping Tool: Windows app for capturing, annotating and sharing screenshots and screen recordings.",
+      "detailed": "Snipping Tool captures the full screen, a window or a selected region as a screenshot, and can also record the screen. Captures can be annotated, cropped, copied to the clipboard, saved or shared, and text can be extracted from images."
+    },
+    {
+      "id": "windows-calculator",
+      "name": "Calculator",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "calculatorapp.exe",
+        "calc.exe",
+        "win32calc.exe"
+      ],
+      "aumid": [
+        "microsoft.windowscalculator_8wekyb3d8bbwe"
+      ],
+      "brief": "Windows Calculator: standard, scientific, programmer and graphing calculator with unit and currency conversion.",
+      "detailed": "Calculator is the built-in Windows calculator app. It offers standard, scientific, programmer and graphing modes, date calculations and converters for units and currencies."
+    },
+    {
+      "id": "windows-clock",
+      "name": "Clock",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "time.exe"
+      ],
+      "aumid": [
+        "microsoft.windowsalarms_8wekyb3d8bbwe"
+      ],
+      "brief": "Windows Clock: alarms, timers, stopwatch, world clock and Focus sessions for Windows.",
+      "detailed": "Clock is the Windows app for alarms, countdown timers, a stopwatch and a world clock. It also runs Focus sessions that combine timed work periods and breaks with task lists."
+    },
+    {
+      "id": "windows-camera",
+      "name": "Camera",
+      "publisher": "Microsoft",
+      "category": "photo",
+      "role": "app",
+      "exe": [
+        "windowscamera.exe"
+      ],
+      "aumid": [
+        "microsoft.windowscamera_8wekyb3d8bbwe"
+      ],
+      "brief": "Windows Camera: built-in app for taking photos, recording videos and scanning documents and codes.",
+      "detailed": "Camera is the built-in Windows app for webcams and device cameras. It takes photos, records videos and can scan documents and barcodes, saving captures to the Camera Roll folder."
+    },
+    {
+      "id": "windows-photos",
+      "name": "Photos",
+      "publisher": "Microsoft",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "photos.exe",
+        "microsoft.photos.exe"
+      ],
+      "aumid": [
+        "microsoft.windows.photos_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft Photos: Windows app for viewing, organizing and editing photos and videos.",
+      "detailed": "Photos is the Windows app for viewing and organizing pictures and videos from local folders, OneDrive and connected devices. It provides basic editing such as cropping, rotating, filters, adjustments and background effects, plus slideshows and search."
+    },
+    {
+      "id": "windows-paint",
+      "name": "Paint",
+      "publisher": "Microsoft",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "mspaint.exe"
+      ],
+      "aumid": [
+        "microsoft.paint_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft Paint: simple Windows image editor for drawing, painting and basic picture edits.",
+      "detailed": "Paint is the built-in Windows drawing and image editing app. It is used to sketch, paint, add text and shapes, crop and resize images, and work with layers and background removal."
+    },
+    {
+      "id": "windows-notepad",
+      "name": "Notepad",
+      "publisher": "Microsoft",
+      "category": "productivity",
+      "role": "content",
+      "exe": [
+        "notepad.exe"
+      ],
+      "aumid": [
+        "microsoft.windowsnotepad_8wekyb3d8bbwe"
+      ],
+      "brief": "Notepad: basic Windows text editor for viewing and editing plain text files.",
+      "detailed": "Notepad is the built-in Windows text editor for plain text files such as notes, logs, configuration files and scripts. It supports tabs, find and replace, word wrap, spell check and simple formatting."
+    },
+    {
+      "id": "wordpad",
+      "name": "WordPad",
+      "publisher": "Microsoft",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "wordpad.exe"
+      ],
+      "brief": "WordPad: legacy Windows word processor for simple formatted documents.",
+      "detailed": "WordPad is a basic word processor that shipped with Windows. It opens and edits rich text, plain text and simple Word documents with fonts, paragraph formatting and pictures."
+    },
+    {
+      "id": "windows-terminal",
+      "name": "Windows Terminal",
+      "publisher": "Microsoft",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "windowsterminal.exe",
+        "wt.exe"
+      ],
+      "aumid": [
+        "microsoft.windowsterminal_8wekyb3d8bbwe",
+        "microsoft.windowsterminalpreview_8wekyb3d8bbwe"
+      ],
+      "brief": "Windows Terminal: tabbed terminal for PowerShell, Command Prompt, WSL and SSH sessions.",
+      "detailed": "Windows Terminal is a tabbed terminal application for command-line shells. It hosts PowerShell, Command Prompt, WSL distributions, Azure Cloud Shell and SSH sessions with panes, profiles and themes."
+    },
+    {
+      "id": "powershell",
+      "name": "PowerShell",
+      "publisher": "Microsoft",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "pwsh.exe",
+        "powershell.exe"
+      ],
+      "brief": "PowerShell: command shell and scripting language for automation and administration.",
+      "detailed": "PowerShell is a command shell and scripting language built on an object pipeline, available as the cross-platform PowerShell and the built-in Windows PowerShell. It is used to automate tasks, manage Windows systems and cloud resources, and run scripts and modules."
+    },
+    {
+      "id": "command-prompt",
+      "name": "Command Prompt",
+      "publisher": "Microsoft",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "cmd.exe"
+      ],
+      "brief": "Command Prompt: classic Windows command-line interpreter for running commands and batch files.",
+      "detailed": "Command Prompt is the classic Windows command-line interpreter. It runs built-in commands, console programs and batch scripts for file management, networking and system tasks."
+    },
+    {
+      "id": "registry-editor",
+      "name": "Registry Editor",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "regedit.exe",
+        "regedt32.exe"
+      ],
+      "brief": "Registry Editor: Windows tool for viewing and editing the system registry.",
+      "detailed": "Registry Editor displays the hierarchical Windows registry database of keys and values. It is used to inspect, edit, export and import configuration settings for Windows and installed programs."
+    },
+    {
+      "id": "event-viewer",
+      "name": "Event Viewer",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "eventvwr.exe"
+      ],
+      "brief": "Event Viewer: Windows tool for browsing system, application and security event logs.",
+      "detailed": "Event Viewer shows the event logs recorded by Windows and applications. It is used to review errors, warnings and audit events, filter logs and troubleshoot system problems."
+    },
+    {
+      "id": "mmc",
+      "name": "Microsoft Management Console",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "mmc.exe"
+      ],
+      "brief": "Microsoft Management Console: host for Windows admin tools like Device Manager, Services and Disk Management.",
+      "detailed": "Microsoft Management Console hosts administrative snap-ins such as Device Manager, Disk Management, Services, Event Viewer, Task Scheduler and Computer Management. It is used to configure hardware, storage, services, users and policies."
+    },
+    {
+      "id": "resource-monitor",
+      "name": "Resource Monitor",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "resmon.exe"
+      ],
+      "brief": "Resource Monitor: Windows tool showing detailed CPU, memory, disk and network use per process.",
+      "detailed": "Resource Monitor shows real-time CPU, memory, disk and network activity broken down by process. It is used to find which programs use resources, open files or network connections."
+    },
+    {
+      "id": "system-information",
+      "name": "System Information",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "msinfo32.exe"
+      ],
+      "brief": "System Information: Windows tool listing hardware, components and software environment details.",
+      "detailed": "System Information displays a detailed summary of the computer's hardware resources, components and software environment. It is used to check system specifications, drivers and configuration when troubleshooting."
+    },
+    {
+      "id": "disk-cleanup",
+      "name": "Disk Cleanup",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "cleanmgr.exe"
+      ],
+      "brief": "Disk Cleanup: Windows utility for freeing drive space by removing temporary and unneeded files.",
+      "detailed": "Disk Cleanup scans a drive for files that can be safely removed. It deletes temporary files, cached data, recycle bin contents and old Windows update files to free storage space."
+    },
+    {
+      "id": "remote-desktop-connection",
+      "name": "Remote Desktop Connection",
+      "publisher": "Microsoft",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "mstsc.exe"
+      ],
+      "aumid": [
+        "microsoft.windows.remotedesktop"
+      ],
+      "brief": "Remote Desktop Connection: Windows client for connecting to and controlling remote PCs and servers.",
+      "detailed": "Remote Desktop Connection opens a session to a remote Windows computer or server over the Remote Desktop Protocol. It is used to work on remote machines, administer servers and access office PCs from elsewhere."
+    },
+    {
+      "id": "windows-app",
+      "name": "Windows App",
+      "publisher": "Microsoft",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "windows365.exe"
+      ],
+      "aumid": [
+        "microsoftcorporationii.windows365_8wekyb3d8bbwe"
+      ],
+      "brief": "Windows App: client for connecting to Windows 365 Cloud PCs, Azure Virtual Desktop and remote PCs.",
+      "detailed": "Windows App connects to Windows 365 Cloud PCs, Azure Virtual Desktop, Remote Desktop Services and remote PCs from one place. It lists available devices and apps and opens remote sessions."
+    },
+    {
+      "id": "quick-assist",
+      "name": "Quick Assist",
+      "publisher": "Microsoft",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "quickassist.exe"
+      ],
+      "aumid": [
+        "microsoftcorporationii.quickassist_8wekyb3d8bbwe"
+      ],
+      "brief": "Quick Assist: Windows app for giving or receiving remote help through screen sharing.",
+      "detailed": "Quick Assist lets one person view or control another person's Windows PC over a remote connection using a security code. It is used for remote troubleshooting and support."
+    },
+    {
+      "id": "microsoft-store",
+      "name": "Microsoft Store",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "winstore.app.exe"
+      ],
+      "aumid": [
+        "microsoft.windowsstore_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft Store: Windows storefront for finding, installing and updating apps and games.",
+      "detailed": "Microsoft Store is the Windows catalog for apps, games and media. It is used to browse, install and update apps, manage the library and download purchased content."
+    },
+    {
+      "id": "media-player",
+      "name": "Media Player",
+      "publisher": "Microsoft",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "microsoft.media.player.exe"
+      ],
+      "aumid": [
+        "microsoft.zunemusic_8wekyb3d8bbwe"
+      ],
+      "brief": "Media Player: Windows app for playing music and video files and organizing a media library.",
+      "detailed": "Media Player is the modern Windows app for local music and video. It plays audio and video files, builds a library from music and video folders, and manages playlists and the play queue."
+    },
+    {
+      "id": "windows-media-player-legacy",
+      "name": "Windows Media Player Legacy",
+      "publisher": "Microsoft",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "wmplayer.exe"
+      ],
+      "aumid": [
+        "microsoft.windows.mediaplayer32"
+      ],
+      "brief": "Windows Media Player Legacy: classic Windows player for music, video, playlists and audio CDs.",
+      "detailed": "Windows Media Player Legacy is the classic Windows media player. It plays audio and video files, manages a media library and playlists, and rips and burns audio CDs."
+    },
+    {
+      "id": "phone-link",
+      "name": "Phone Link",
+      "publisher": "Microsoft",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "phoneexperiencehost.exe",
+        "yourphone.exe"
+      ],
+      "aumid": [
+        "microsoft.yourphone_8wekyb3d8bbwe"
+      ],
+      "brief": "Phone Link: Windows app that connects a phone to the PC for messages, calls, photos and notifications.",
+      "detailed": "Phone Link pairs an Android phone or iPhone with a Windows PC. It shows phone notifications, sends and receives text messages, makes calls, and on supported phones gives access to photos and mobile apps."
+    },
+    {
+      "id": "windows-security",
+      "name": "Windows Security",
+      "publisher": "Microsoft",
+      "category": "security",
+      "role": "app",
+      "exe": [
+        "sechealthui.exe"
+      ],
+      "aumid": [
+        "microsoft.sechealthui_8wekyb3d8bbwe"
+      ],
+      "brief": "Windows Security: built-in app for antivirus, firewall, device security and protection history.",
+      "detailed": "Windows Security is the dashboard for the protection built into Windows. It manages virus and threat protection, firewall and network protection, app and browser control, device security and protection history."
+    },
+    {
+      "id": "get-help",
+      "name": "Get Help",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "gethelp.exe"
+      ],
+      "aumid": [
+        "microsoft.gethelp_8wekyb3d8bbwe"
+      ],
+      "brief": "Get Help: Windows support app with troubleshooters, help articles and contact options for Microsoft support.",
+      "detailed": "Get Help is the Windows support app. It answers questions with help articles, runs automated troubleshooters and connects to Microsoft support agents."
+    },
+    {
+      "id": "feedback-hub",
+      "name": "Feedback Hub",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "feedbackhub.exe",
+        "pilotshubapp.exe"
+      ],
+      "aumid": [
+        "microsoft.windowsfeedbackhub_8wekyb3d8bbwe"
+      ],
+      "brief": "Feedback Hub: Windows app for reporting problems and suggesting features to Microsoft.",
+      "detailed": "Feedback Hub is used to report problems and suggest features for Windows and Microsoft apps. It can attach screenshots, recordings and diagnostic data, and shows announcements and quests for Windows Insiders."
+    },
+    {
+      "id": "sound-recorder",
+      "name": "Sound Recorder",
+      "publisher": "Microsoft",
+      "category": "audio",
+      "role": "app",
+      "exe": [
+        "voicerecorder.exe",
+        "soundrecorder.exe"
+      ],
+      "aumid": [
+        "microsoft.windowssoundrecorder_8wekyb3d8bbwe"
+      ],
+      "brief": "Sound Recorder: Windows app for recording, playing back and sharing audio clips.",
+      "detailed": "Sound Recorder records audio from a microphone and saves it as audio files. It is used to capture voice notes, interviews and lectures, play recordings back and mark key moments."
+    },
+    {
+      "id": "magnifier",
+      "name": "Magnifier",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "magnify.exe"
+      ],
+      "brief": "Magnifier: Windows accessibility tool that enlarges part or all of the screen.",
+      "detailed": "Magnifier is a Windows accessibility tool that zooms in on the screen. It offers full-screen, lens and docked views and can read text aloud."
+    },
+    {
+      "id": "narrator",
+      "name": "Narrator",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "narrator.exe"
+      ],
+      "brief": "Narrator: built-in Windows screen reader that reads screen content aloud.",
+      "detailed": "Narrator is the Windows screen reader. It reads text and interface elements aloud and lets people navigate apps and the web with the keyboard, touch or a braille display."
+    },
+    {
+      "id": "on-screen-keyboard",
+      "name": "On-Screen Keyboard",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "osk.exe"
+      ],
+      "brief": "On-Screen Keyboard: Windows accessibility tool for typing with a mouse, pen or switch.",
+      "detailed": "On-Screen Keyboard shows a full keyboard on the screen. It is used to type with a mouse, pen, touch or switch device instead of a physical keyboard."
+    },
+    {
+      "id": "character-map",
+      "name": "Character Map",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "charmap.exe"
+      ],
+      "brief": "Character Map: Windows utility for finding and copying special characters and symbols from fonts.",
+      "detailed": "Character Map shows every character available in an installed font. It is used to find symbols, accented letters and special characters and copy them into documents."
+    },
+    {
+      "id": "start-menu",
+      "name": "Start menu",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "system",
+      "exe": [
+        "startmenuexperiencehost.exe"
+      ],
+      "aumid": [
+        "microsoft.windows.startmenuexperiencehost_cw5n1h2txyewy"
+      ],
+      "brief": "Windows Start menu: shell surface for launching apps, opening recent files and powering off.",
+      "detailed": "The Start menu is the Windows shell surface for launching pinned and installed apps. It also shows recommended files and provides account and power options."
+    },
+    {
+      "id": "windows-search",
+      "name": "Windows Search",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "system",
+      "exe": [
+        "searchhost.exe",
+        "searchapp.exe",
+        "searchui.exe"
+      ],
+      "brief": "Windows Search: taskbar search surface for finding apps, files, settings and web results.",
+      "detailed": "Windows Search is the shell search experience opened from the taskbar or Start. It finds apps, documents, settings and web results and launches the selected item."
+    },
+    {
+      "id": "shell-experience-host",
+      "name": "Windows Shell Experience Host",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "system",
+      "exe": [
+        "shellexperiencehost.exe"
+      ],
+      "aumid": [
+        "microsoft.windows.shellexperiencehost_cw5n1h2txyewy"
+      ],
+      "brief": "Windows shell host for notification center, quick settings, calendar flyout and other taskbar surfaces.",
+      "detailed": "Shell Experience Host draws Windows shell surfaces such as the notification center, quick settings, the calendar flyout and other taskbar flyouts. It is used to read notifications and change common settings like Wi-Fi, volume and Focus."
+    },
+    {
+      "id": "windows-input-experience",
+      "name": "Windows Input Experience",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "system",
+      "exe": [
+        "textinputhost.exe",
+        "tabtip.exe"
+      ],
+      "brief": "Windows input experience: touch keyboard, emoji panel, clipboard history and voice typing surfaces.",
+      "detailed": "The Windows input experience hosts the touch keyboard, handwriting panel, emoji and symbol picker, clipboard history and voice typing. It appears when entering text with touch, pen or keyboard shortcuts."
+    },
+    {
+      "id": "windows-widgets",
+      "name": "Widgets",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "system",
+      "exe": [
+        "widgets.exe",
+        "widgetboard.exe"
+      ],
+      "aumid": [
+        "microsoftwindows.client.webexperience_cw5n1h2txyewy"
+      ],
+      "brief": "Windows Widgets: taskbar board of glanceable widgets for weather, news, calendar and more.",
+      "detailed": "Widgets is a Windows shell surface that shows small cards with weather, news, calendar, stocks, sports and other app content. It opens from the taskbar and can include a personalized news feed."
+    },
+    {
+      "id": "hyper-v-manager",
+      "name": "Hyper-V Manager",
+      "publisher": "Microsoft",
+      "category": "virtualization",
+      "role": "app",
+      "exe": [
+        "vmconnect.exe",
+        "vmcreate.exe"
+      ],
+      "brief": "Hyper-V: Windows tools for creating, running and connecting to Hyper-V virtual machines.",
+      "detailed": "Hyper-V Manager and Virtual Machine Connection create, configure and run virtual machines on the Windows hypervisor. They are used to manage virtual switches, checkpoints and disks and to interact with a running virtual machine."
+    },
+    {
+      "id": "windows-sandbox",
+      "name": "Windows Sandbox",
+      "publisher": "Microsoft",
+      "category": "virtualization",
+      "role": "app",
+      "exe": [
+        "windowssandbox.exe",
+        "windowssandboxclient.exe"
+      ],
+      "brief": "Windows Sandbox: disposable, isolated Windows desktop for safely running untrusted software.",
+      "detailed": "Windows Sandbox starts a lightweight, isolated Windows desktop that is discarded when closed. It is used to test unknown programs, open suspicious files and try configurations without affecting the host PC."
+    },
+    {
+      "id": "wsl",
+      "name": "Windows Subsystem for Linux",
+      "publisher": "Microsoft",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "wsl.exe",
+        "wslsettings.exe"
+      ],
+      "aumid": [
+        "microsoftcorporationii.windowssubsystemforlinux_8wekyb3d8bbwe",
+        "microsoft.wsl"
+      ],
+      "brief": "Windows Subsystem for Linux: runs Linux distributions and tools directly on Windows.",
+      "detailed": "Windows Subsystem for Linux runs Linux distributions such as Ubuntu and Debian alongside Windows. It is used for Linux shells, developer tools, servers and graphical Linux apps without a separate virtual machine setup."
+    },
+    {
+      "id": "xbox-app",
+      "name": "Xbox",
+      "publisher": "Microsoft",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "xboxpcapp.exe",
+        "xboxpcappce.exe"
+      ],
+      "aumid": [
+        "microsoft.gamingapp_8wekyb3d8bbwe"
+      ],
+      "brief": "Xbox app: Windows app for browsing, installing and launching PC games and Game Pass titles.",
+      "detailed": "The Xbox app is the Windows hub for PC gaming. It is used to browse and install games including Game Pass titles, launch the game library, chat with friends and manage achievements."
+    },
+    {
+      "id": "xbox-game-bar",
+      "name": "Xbox Game Bar",
+      "publisher": "Microsoft",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "gamebar.exe"
+      ],
+      "aumid": [
+        "microsoft.xboxgamingoverlay_8wekyb3d8bbwe"
+      ],
+      "brief": "Xbox Game Bar: in-game overlay for capturing clips, chatting and monitoring performance.",
+      "detailed": "Xbox Game Bar is an overlay opened over games and apps. It records gameplay clips and screenshots, shows performance and audio widgets, and provides Xbox party chat."
+    },
+    {
+      "id": "pc-manager",
+      "name": "Microsoft PC Manager",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "mspcmanager.exe"
+      ],
+      "aumid": [
+        "microsoft.microsoftpcmanager_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft PC Manager: Windows utility for cleanup, storage management, startup apps and system health checks.",
+      "detailed": "Microsoft PC Manager is a maintenance utility for Windows. It frees memory and disk space, manages startup apps and large files, checks system health and protects default settings."
+    },
+    {
+      "id": "powertoys",
+      "name": "PowerToys",
+      "publisher": "Microsoft",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "powertoys.exe",
+        "powertoys.settings.exe",
+        "powertoys.powerlauncher.exe",
+        "powertoys.fancyzoneseditor.exe",
+        "powertoys.colorpickerui.exe",
+        "powertoys.peek.ui.exe",
+        "powertoys.advancedpaste.exe",
+        "microsoft.cmdpal.ui.exe"
+      ],
+      "brief": "Microsoft PowerToys: set of Windows power-user utilities like FancyZones, Run and Command Palette.",
+      "detailed": "PowerToys is a collection of Windows utilities for power users. It includes FancyZones window layouts, a quick launcher and Command Palette, a color picker, Peek file preview, bulk rename, image resizing and advanced paste."
+    },
+    {
+      "id": "microsoft-copilot",
+      "name": "Microsoft Copilot",
+      "publisher": "Microsoft",
+      "category": "ai",
+      "role": "app",
+      "exe": [],
+      "aumid": [
+        "microsoft.copilot_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft Copilot: AI assistant app for chat, questions, writing help, images and voice conversations.",
+      "detailed": "Microsoft Copilot is an AI assistant app for Windows. It answers questions, drafts and rewrites text, summarizes content, creates images and supports voice conversations."
+    },
+    {
+      "id": "microsoft-365-copilot",
+      "name": "Microsoft 365 Copilot",
+      "publisher": "Microsoft",
+      "category": "productivity",
+      "role": "app",
+      "exe": [],
+      "aumid": [
+        "microsoft.microsoftofficehub_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft 365 Copilot app: hub for AI chat, recent Office files and Microsoft 365 apps.",
+      "detailed": "The Microsoft 365 Copilot app is a starting point for Microsoft 365. It provides Copilot chat grounded in work content, lists recent documents and opens Word, Excel, PowerPoint and other apps."
+    },
+    {
+      "id": "microsoft-edge",
+      "name": "Microsoft Edge",
+      "publisher": "Microsoft",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "msedge.exe"
+      ],
+      "aumid": [
+        "msedge",
+        "microsoft.microsoftedge.stable_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft Edge: Chromium-based web browser from Microsoft with Copilot, collections and vertical tabs.",
+      "detailed": "Microsoft Edge is the web browser included with Windows, built on Chromium. It browses websites, syncs favorites and passwords across devices, and includes vertical tabs, workspaces, a PDF reader and Copilot."
+    },
+    {
+      "id": "windows-maps",
+      "name": "Windows Maps",
+      "publisher": "Microsoft",
+      "category": "maps",
+      "role": "app",
+      "exe": [
+        "maps.exe"
+      ],
+      "aumid": [
+        "microsoft.windowsmaps_8wekyb3d8bbwe"
+      ],
+      "brief": "Windows Maps: Microsoft map app for searching places, directions and traffic.",
+      "detailed": "Windows Maps displays road and aerial maps. It searches for places and addresses, provides driving, transit and walking directions and shows traffic."
+    },
+    {
+      "id": "company-portal",
+      "name": "Company Portal",
+      "publisher": "Microsoft",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "companyportal.exe"
+      ],
+      "aumid": [
+        "microsoft.companyportal_8wekyb3d8bbwe"
+      ],
+      "brief": "Company Portal: Microsoft Intune app for installing work apps and managing an enrolled device.",
+      "detailed": "Company Portal is the Microsoft Intune app for managed devices. It is used to install apps made available by an organization, check device compliance and contact IT support."
+    },
+    {
+      "id": "remote-help",
+      "name": "Remote Help",
+      "publisher": "Microsoft",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "remotehelp.exe"
+      ],
+      "brief": "Remote Help: Microsoft Intune app for helpdesk screen sharing and remote control sessions.",
+      "detailed": "Remote Help is a Microsoft Intune tool for helpdesk support. It lets authorized support staff view or control a user's device with role-based permissions and session logging."
+    },
+    {
+      "id": "microsoft-word",
+      "name": "Microsoft Word",
+      "publisher": "Microsoft",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "winword.exe"
+      ],
+      "aumid": [
+        "microsoft.office.winword.exe.15"
+      ],
+      "brief": "Microsoft Word: word processor for writing, editing, formatting and reviewing documents.",
+      "detailed": "Microsoft Word is the word processor in Microsoft 365. It is used to write and format documents such as reports, letters and resumes, with styles, tables, images, track changes, comments and real-time coauthoring."
+    },
+    {
+      "id": "microsoft-excel",
+      "name": "Microsoft Excel",
+      "publisher": "Microsoft",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "excel.exe"
+      ],
+      "aumid": [
+        "microsoft.office.excel.exe.15"
+      ],
+      "brief": "Microsoft Excel: spreadsheet app for data entry, formulas, charts, PivotTables and analysis.",
+      "detailed": "Microsoft Excel is the spreadsheet app in Microsoft 365. It organizes data in workbooks and is used for calculations with formulas, budgeting, charts, PivotTables, data analysis and automation with macros."
+    },
+    {
+      "id": "microsoft-powerpoint",
+      "name": "Microsoft PowerPoint",
+      "publisher": "Microsoft",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "powerpnt.exe"
+      ],
+      "aumid": [
+        "microsoft.office.powerpnt.exe.15"
+      ],
+      "brief": "Microsoft PowerPoint: presentation app for creating slide decks and presenting them.",
+      "detailed": "Microsoft PowerPoint is the presentation app in Microsoft 365. It is used to build slide decks with text, images, charts, animations and speaker notes and to present them in person or online."
+    },
+    {
+      "id": "outlook-classic",
+      "name": "Outlook (classic)",
+      "publisher": "Microsoft",
+      "category": "email",
+      "role": "app",
+      "exe": [
+        "outlook.exe"
+      ],
+      "aumid": [
+        "microsoft.office.outlook.exe.15"
+      ],
+      "brief": "Outlook (classic): Microsoft desktop client for email, calendar, contacts and tasks.",
+      "detailed": "Outlook (classic) is the Microsoft 365 desktop app for email and scheduling. It is used to read and send mail, manage calendars and meetings, keep contacts and track tasks across Exchange and other accounts."
+    },
+    {
+      "id": "outlook-new",
+      "name": "Outlook (new)",
+      "publisher": "Microsoft",
+      "category": "email",
+      "role": "app",
+      "exe": [
+        "olk.exe"
+      ],
+      "aumid": [
+        "microsoft.outlookforwindows_8wekyb3d8bbwe"
+      ],
+      "brief": "New Outlook for Windows: Microsoft app for email, calendar and contacts across work and personal accounts.",
+      "detailed": "The new Outlook for Windows manages email, calendars and contacts for Microsoft and other accounts. It is used to read and send mail, schedule meetings and organize the inbox with folders, categories and pinned messages."
+    },
+    {
+      "id": "microsoft-onenote",
+      "name": "Microsoft OneNote",
+      "publisher": "Microsoft",
+      "category": "notes",
+      "role": "content",
+      "exe": [
+        "onenote.exe",
+        "onenoteim.exe"
+      ],
+      "aumid": [
+        "microsoft.office.onenote.exe.15",
+        "microsoft.office.onenote_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft OneNote: digital notebook for typed and handwritten notes organized in sections and pages.",
+      "detailed": "Microsoft OneNote is a note-taking app that organizes notebooks into sections and pages. It holds typed text, ink, images, audio, web clippings and file attachments and syncs notebooks through OneDrive."
+    },
+    {
+      "id": "microsoft-teams",
+      "name": "Microsoft Teams",
+      "publisher": "Microsoft",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "ms-teams.exe",
+        "teams.exe",
+        "msteams.exe"
+      ],
+      "aumid": [
+        "msteams_8wekyb3d8bbwe",
+        "microsoftteams_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft Teams: workplace chat, online meetings, calls and shared files for teams.",
+      "detailed": "Microsoft Teams combines chat, channels, online meetings and calling in one app. It is used to message colleagues, join and host video meetings, share screens and collaborate on files stored in SharePoint and OneDrive."
+    },
+    {
+      "id": "microsoft-visio",
+      "name": "Microsoft Visio",
+      "publisher": "Microsoft",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "visio.exe"
+      ],
+      "aumid": [
+        "microsoft.office.visio.exe.15"
+      ],
+      "brief": "Microsoft Visio: diagramming app for flowcharts, org charts, floor plans and network diagrams.",
+      "detailed": "Microsoft Visio creates diagrams from shape libraries and templates. It is used for flowcharts, organization charts, network and architecture diagrams, floor plans and process maps."
+    },
+    {
+      "id": "microsoft-project",
+      "name": "Microsoft Project",
+      "publisher": "Microsoft",
+      "category": "task-management",
+      "role": "content",
+      "exe": [
+        "winproj.exe"
+      ],
+      "aumid": [
+        "microsoft.office.winproj.exe.15"
+      ],
+      "brief": "Microsoft Project: project management app for schedules, tasks, resources and Gantt charts.",
+      "detailed": "Microsoft Project plans and tracks projects. It is used to build task schedules with dependencies, assign resources, view Gantt charts and follow progress against baselines."
+    },
+    {
+      "id": "microsoft-access",
+      "name": "Microsoft Access",
+      "publisher": "Microsoft",
+      "category": "database",
+      "role": "content",
+      "exe": [
+        "msaccess.exe"
+      ],
+      "aumid": [
+        "microsoft.office.msaccess.exe.15"
+      ],
+      "brief": "Microsoft Access: desktop database app for tables, queries, forms and reports.",
+      "detailed": "Microsoft Access is a desktop database management app in Microsoft 365. It is used to build databases with tables, queries, forms and reports and to create small business applications."
+    },
+    {
+      "id": "microsoft-publisher",
+      "name": "Microsoft Publisher",
+      "publisher": "Microsoft",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "mspub.exe"
+      ],
+      "aumid": [
+        "microsoft.office.mspub.exe.15"
+      ],
+      "brief": "Microsoft Publisher: desktop publishing app for flyers, brochures, newsletters and cards.",
+      "detailed": "Microsoft Publisher is a desktop publishing app. It is used to lay out flyers, brochures, newsletters, cards and calendars with text boxes, images and templates."
+    },
+    {
+      "id": "onedrive",
+      "name": "OneDrive",
+      "publisher": "Microsoft",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "onedrive.exe"
+      ],
+      "aumid": [
+        "microsoft.skydrive.desktop"
+      ],
+      "brief": "Microsoft OneDrive: cloud storage and sync client for files, folder backup and sharing.",
+      "detailed": "OneDrive syncs files between the PC and Microsoft cloud storage. It backs up Desktop, Documents and Pictures folders, provides files on demand, and is used to share and restore files."
+    },
+    {
+      "id": "microsoft-to-do",
+      "name": "Microsoft To Do",
+      "publisher": "Microsoft",
+      "category": "task-management",
+      "role": "app",
+      "exe": [
+        "todo.exe"
+      ],
+      "aumid": [
+        "microsoft.todos_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft To Do: task list app for daily planning, reminders and shared lists.",
+      "detailed": "Microsoft To Do manages tasks in lists with due dates, reminders, steps and notes. It includes the My Day planner, syncs with Outlook tasks and supports shared lists."
+    },
+    {
+      "id": "sticky-notes",
+      "name": "Sticky Notes",
+      "publisher": "Microsoft",
+      "category": "notes",
+      "role": "app",
+      "exe": [
+        "microsoft.notes.exe",
+        "stickynotesstub.exe"
+      ],
+      "aumid": [
+        "microsoft.microsoftstickynotes_8wekyb3d8bbwe",
+        "microsoft.office.onenote.memorypreview"
+      ],
+      "brief": "Microsoft Sticky Notes: quick desktop notes that sync with Outlook and OneNote.",
+      "detailed": "Sticky Notes keeps short notes on the desktop. Notes sync through a Microsoft account to Outlook, OneNote and the web and are used for reminders, lists and quick captures."
+    },
+    {
+      "id": "microsoft-whiteboard",
+      "name": "Microsoft Whiteboard",
+      "publisher": "Microsoft",
+      "category": "productivity",
+      "role": "app",
+      "exe": [
+        "microsoftwhiteboard.exe"
+      ],
+      "aumid": [
+        "microsoft.whiteboard_8wekyb3d8bbwe"
+      ],
+      "brief": "Microsoft Whiteboard: infinite digital canvas for sketching, sticky notes and team brainstorming.",
+      "detailed": "Microsoft Whiteboard is a collaborative digital canvas. It is used for brainstorming with ink, sticky notes, shapes and templates, alone or with others in Teams meetings."
+    },
+    {
+      "id": "clipchamp",
+      "name": "Microsoft Clipchamp",
+      "publisher": "Microsoft",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "clipchamp.exe"
+      ],
+      "aumid": [
+        "clipchamp.clipchamp_yxz26nhyzhsrt"
+      ],
+      "brief": "Microsoft Clipchamp: video editor for trimming clips, adding text, music and effects, and exporting videos.",
+      "detailed": "Clipchamp is a browser-based video editor from Microsoft. It is used to combine clips, trim and arrange footage, add titles, music, transitions and voiceovers, record the screen or camera and export videos."
+    },
+    {
+      "id": "power-bi-desktop",
+      "name": "Power BI Desktop",
+      "publisher": "Microsoft",
+      "category": "productivity",
+      "role": "content",
+      "exe": [
+        "pbidesktop.exe"
+      ],
+      "aumid": [
+        "microsoft.microsoftpowerbidesktop_8wekyb3d8bbwe"
+      ],
+      "brief": "Power BI Desktop: Microsoft tool for connecting to data, modeling it and building interactive reports.",
+      "detailed": "Power BI Desktop connects to data sources, transforms data and builds data models. It is used to design interactive reports and dashboards with visuals and publish them to the Power BI service."
+    },
+    {
+      "id": "power-automate-desktop",
+      "name": "Power Automate Desktop",
+      "publisher": "Microsoft",
+      "category": "productivity",
+      "role": "app",
+      "exe": [
+        "pad.console.host.exe",
+        "pad.designer.exe"
+      ],
+      "aumid": [
+        "microsoft.powerautomatedesktop_8wekyb3d8bbwe"
+      ],
+      "brief": "Power Automate for desktop: Microsoft tool for building desktop automation flows and robotic process automation.",
+      "detailed": "Power Automate for desktop builds flows that automate repetitive tasks on Windows. It records and edits steps that interact with apps, websites, files and Excel and runs them on demand or on a schedule."
+    },
+    {
+      "id": "skype",
+      "name": "Skype",
+      "publisher": "Microsoft",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "skype.exe"
+      ],
+      "aumid": [
+        "microsoft.skypeapp_kzf8qxf38zg5c"
+      ],
+      "brief": "Skype: retired Microsoft app for video calls, voice calls and instant messaging.",
+      "detailed": "Skype is a Microsoft app for video and voice calls, instant messages and calls to phone numbers. The service has been retired in favor of Microsoft Teams."
+    },
+    {
+      "id": "zoom",
+      "name": "Zoom Workplace",
+      "publisher": "Zoom Communications",
+      "category": "meetings",
+      "role": "app",
+      "exe": [
+        "zoom.exe"
+      ],
+      "brief": "Zoom Workplace: video meeting app for meetings, webinars, team chat and phone calls.",
+      "detailed": "Zoom Workplace hosts and joins video meetings and webinars with screen sharing, recording and breakout rooms. It also includes team chat, phone calling and whiteboards."
+    },
+    {
+      "id": "webex",
+      "name": "Webex",
+      "publisher": "Cisco",
+      "category": "meetings",
+      "role": "app",
+      "exe": [
+        "webex.exe",
+        "ciscocollabhost.exe",
+        "atmgr.exe"
+      ],
+      "brief": "Cisco Webex: app for video meetings, webinars, messaging and calling.",
+      "detailed": "Webex is a Cisco collaboration app for video meetings, webinars, team messaging and calling. It is used to join and schedule meetings, share screens and record sessions."
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "publisher": "Salesforce",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "slack.exe"
+      ],
+      "aumid": [
+        "91750d7e.slack_8she8kybcnzg4"
+      ],
+      "brief": "Slack: workplace messaging app with channels, direct messages, huddles and app integrations.",
+      "detailed": "Slack organizes team communication into channels and direct messages. It is used for workplace chat, file sharing, audio and video huddles, and integrations with other tools and workflows."
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "publisher": "Discord",
+      "category": "social",
+      "role": "app",
+      "exe": [
+        "discord.exe",
+        "discordptb.exe",
+        "discordcanary.exe"
+      ],
+      "brief": "Discord: voice, video and text chat app for communities, friends and gaming groups.",
+      "detailed": "Discord hosts community servers with text channels, voice channels and video calls. It is used to chat with friends and communities, stream games and screens, and share media."
+    },
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp",
+      "publisher": "Meta",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "whatsapp.exe",
+        "whatsapp.root.exe"
+      ],
+      "aumid": [
+        "5319275a.whatsappdesktop_cv1g1gvanyjgm"
+      ],
+      "brief": "WhatsApp: messaging app for chats, voice and video calls and file sharing linked to a phone account.",
+      "detailed": "WhatsApp for Windows sends and receives end-to-end encrypted messages, photos, documents and voice notes. It also makes voice and video calls and syncs chats with a linked phone."
+    },
+    {
+      "id": "telegram",
+      "name": "Telegram",
+      "publisher": "Telegram",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "telegram.exe"
+      ],
+      "aumid": [
+        "telegrammessengerllp.telegramdesktop_t4vj0pshhgkwm"
+      ],
+      "brief": "Telegram Desktop: cloud-based messaging app for chats, groups, channels and file sharing.",
+      "detailed": "Telegram Desktop is the Windows client for the Telegram messaging service. It is used for private chats, large groups and broadcast channels, voice and video calls, and sharing large files."
+    },
+    {
+      "id": "signal",
+      "name": "Signal",
+      "publisher": "Signal Foundation",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "signal.exe"
+      ],
+      "brief": "Signal: privacy-focused messaging app for encrypted chats and calls, linked to a phone.",
+      "detailed": "Signal Desktop sends end-to-end encrypted messages, voice and video calls and attachments. It links to the Signal app on a phone and syncs conversations."
+    },
+    {
+      "id": "element",
+      "name": "Element",
+      "publisher": "Element",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "element.exe"
+      ],
+      "brief": "Element: Matrix chat client for encrypted messaging, rooms and calls.",
+      "detailed": "Element is a client for the open Matrix communication network. It is used for encrypted direct messages, group rooms, voice and video calls and connecting to self-hosted or public servers."
+    },
+    {
+      "id": "viber",
+      "name": "Viber",
+      "publisher": "Rakuten Viber",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "viber.exe"
+      ],
+      "brief": "Viber: messaging and calling app for chats, voice and video calls synced with a phone.",
+      "detailed": "Viber for Windows sends messages, stickers and files and makes voice and video calls. It syncs with the Viber account on a phone and supports group chats and communities."
+    },
+    {
+      "id": "line",
+      "name": "LINE",
+      "publisher": "LY Corporation",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "line.exe",
+        "linelauncher.exe"
+      ],
+      "brief": "LINE: messaging app for chats, stickers, voice and video calls.",
+      "detailed": "LINE for Windows provides chats, group conversations, stickers and voice and video calls. It syncs with the LINE account on a phone and supports file sharing."
+    },
+    {
+      "id": "wechat",
+      "name": "WeChat",
+      "publisher": "Tencent",
+      "category": "communication",
+      "role": "app",
+      "exe": [
+        "wechat.exe",
+        "weixin.exe"
+      ],
+      "brief": "WeChat: Tencent messaging app for chats, file transfer and calls, linked to a phone.",
+      "detailed": "WeChat for Windows mirrors chats from the WeChat phone app. It is used to send messages, images and files, transfer files between phone and PC and make voice and video calls."
+    },
+    {
+      "id": "thunderbird",
+      "name": "Mozilla Thunderbird",
+      "publisher": "Mozilla",
+      "category": "email",
+      "role": "app",
+      "exe": [
+        "thunderbird.exe"
+      ],
+      "brief": "Mozilla Thunderbird: open-source email client with calendar, contacts and newsfeed support.",
+      "detailed": "Thunderbird is an open-source email client that manages multiple mail accounts. It includes a calendar, address book, chat, RSS feeds and add-ons for filtering and encryption."
+    },
+    {
+      "id": "em-client",
+      "name": "eM Client",
+      "publisher": "eM Client",
+      "category": "email",
+      "role": "app",
+      "exe": [
+        "mailclient.exe"
+      ],
+      "brief": "eM Client: desktop email client with calendar, tasks, contacts and chat.",
+      "detailed": "eM Client manages email from Gmail, Exchange, Microsoft 365 and other providers in one app. It also provides calendar, tasks, contacts and notes."
+    },
+    {
+      "id": "mailbird",
+      "name": "Mailbird",
+      "publisher": "Mailbird",
+      "category": "email",
+      "role": "app",
+      "exe": [
+        "mailbird.exe"
+      ],
+      "brief": "Mailbird: desktop email client that combines multiple accounts in a unified inbox.",
+      "detailed": "Mailbird is an email client that combines several mail accounts in a unified inbox. It integrates calendars and messaging apps in a sidebar."
+    },
+    {
+      "id": "google-chrome",
+      "name": "Google Chrome",
+      "publisher": "Google",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "chrome.exe"
+      ],
+      "aumid": [
+        "chrome"
+      ],
+      "brief": "Google Chrome: web browser from Google with tabs, profiles, sync and extensions.",
+      "detailed": "Google Chrome is a Chromium-based web browser. It browses websites, syncs bookmarks, history and settings through a Google account, and supports profiles, tab groups and extensions."
+    },
+    {
+      "id": "mozilla-firefox",
+      "name": "Mozilla Firefox",
+      "publisher": "Mozilla",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "firefox.exe"
+      ],
+      "brief": "Mozilla Firefox: open-source web browser with tracking protection, sync and add-ons.",
+      "detailed": "Firefox is an open-source web browser from Mozilla built on the Gecko engine. It browses websites with tracking protection, containers and private windows and syncs bookmarks and tabs through a Mozilla account."
+    },
+    {
+      "id": "brave",
+      "name": "Brave",
+      "publisher": "Brave Software",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "brave.exe"
+      ],
+      "brief": "Brave: Chromium-based web browser that blocks ads and trackers by default.",
+      "detailed": "Brave is a Chromium-based web browser that blocks ads and trackers by default. It includes private windows with Tor, a built-in AI assistant, sync and support for Chrome extensions."
+    },
+    {
+      "id": "opera",
+      "name": "Opera",
+      "publisher": "Opera",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "opera.exe"
+      ],
+      "brief": "Opera: Chromium-based web browser with sidebar messengers, built-in VPN and AI assistant.",
+      "detailed": "Opera is a Chromium-based web browser. It adds a sidebar with messengers, a free browser VPN, an ad blocker, workspaces and an AI assistant."
+    },
+    {
+      "id": "vivaldi",
+      "name": "Vivaldi",
+      "publisher": "Vivaldi Technologies",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "vivaldi.exe"
+      ],
+      "brief": "Vivaldi: highly customizable Chromium-based web browser with built-in mail, calendar and notes.",
+      "detailed": "Vivaldi is a Chromium-based web browser focused on customization. It offers tab stacking and tiling, side panels, notes, and built-in mail, calendar and feed reader."
+    },
+    {
+      "id": "arc",
+      "name": "Arc",
+      "publisher": "The Browser Company",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "arc.exe"
+      ],
+      "brief": "Arc: web browser with a sidebar of tabs organized into spaces.",
+      "detailed": "Arc is a Chromium-based web browser that keeps tabs in a vertical sidebar organized into spaces and profiles. It includes split view, pinned tabs and automatic cleanup of old tabs."
+    },
+    {
+      "id": "waterfox",
+      "name": "Waterfox",
+      "publisher": "Waterfox",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "waterfox.exe"
+      ],
+      "brief": "Waterfox: privacy-oriented web browser based on Firefox.",
+      "detailed": "Waterfox is an independent web browser built on the Firefox code base. It focuses on privacy and user control and supports Firefox extensions."
+    },
+    {
+      "id": "librewolf",
+      "name": "LibreWolf",
+      "publisher": "LibreWolf",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "librewolf.exe"
+      ],
+      "brief": "LibreWolf: Firefox-based web browser hardened for privacy and security.",
+      "detailed": "LibreWolf is a Firefox-based web browser configured for privacy and security. It removes telemetry, blocks trackers with uBlock Origin and uses stricter default settings."
+    },
+    {
+      "id": "floorp",
+      "name": "Floorp",
+      "publisher": "Floorp",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "floorp.exe"
+      ],
+      "brief": "Floorp: customizable Firefox-based web browser with sidebar panels and workspaces.",
+      "detailed": "Floorp is a web browser built on Firefox. It adds a customizable sidebar, workspaces, vertical tabs and layout options while supporting Firefox extensions."
+    },
+    {
+      "id": "chromium",
+      "name": "Chromium",
+      "publisher": "The Chromium Authors",
+      "category": "browser",
+      "role": "browser",
+      "exe": [],
+      "aumid": [
+        "chromium"
+      ],
+      "brief": "Chromium: open-source web browser project that Chrome and Edge are built on.",
+      "detailed": "Chromium is the open-source browser project that Chrome, Edge and other browsers are built on. Its builds are used for browsing, testing and development."
+    },
+    {
+      "id": "thorium",
+      "name": "Thorium",
+      "publisher": "Alexander Frick",
+      "category": "browser",
+      "role": "browser",
+      "exe": [
+        "thorium.exe"
+      ],
+      "brief": "Thorium: performance-tuned web browser built from Chromium source.",
+      "detailed": "Thorium is a Chromium-based web browser compiled with performance optimizations. It adds extra settings and codec support while keeping compatibility with Chrome extensions."
+    },
+    {
+      "id": "visual-studio",
+      "name": "Visual Studio",
+      "publisher": "Microsoft",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "devenv.exe"
+      ],
+      "brief": "Microsoft Visual Studio: IDE for building, debugging and testing .NET, C++ and web applications.",
+      "detailed": "Visual Studio is an integrated development environment from Microsoft. It is used to write, build, debug, test and profile applications in C#, C++, Visual Basic, Python and web languages, with Git integration and GitHub Copilot."
+    },
+    {
+      "id": "vs-code",
+      "name": "Visual Studio Code",
+      "publisher": "Microsoft",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "code.exe"
+      ],
+      "aumid": [
+        "microsoft.visualstudiocode",
+        "microsoft.visualstudiocode_8wekyb3d8bbwe"
+      ],
+      "brief": "Visual Studio Code: source code editor with debugging, Git, extensions and AI assistance.",
+      "detailed": "Visual Studio Code is a source code editor for many programming languages. It provides IntelliSense, debugging, an integrated terminal, Git integration, remote development and a large extension marketplace."
+    },
+    {
+      "id": "vs-code-insiders",
+      "name": "Visual Studio Code - Insiders",
+      "publisher": "Microsoft",
+      "category": "development",
+      "role": "content",
+      "exe": [],
+      "aumid": [
+        "microsoft.visualstudiocode.insiders"
+      ],
+      "brief": "VS Code Insiders: daily preview build of the Visual Studio Code editor.",
+      "detailed": "Visual Studio Code Insiders is the preview channel of Visual Studio Code that is updated daily. Developers use it to edit code with the newest editor features and extensions."
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "publisher": "Anysphere",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "cursor.exe"
+      ],
+      "brief": "Cursor: AI-first code editor based on Visual Studio Code.",
+      "detailed": "Cursor is a code editor built on Visual Studio Code with integrated AI features. It generates and edits code from natural language, answers questions about a codebase and runs agent tasks."
+    },
+    {
+      "id": "windsurf",
+      "name": "Windsurf",
+      "publisher": "Windsurf",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "windsurf.exe"
+      ],
+      "brief": "Windsurf: AI-powered code editor with an agent that edits code across a project.",
+      "detailed": "Windsurf is a code editor based on Visual Studio Code with a built-in AI agent. It writes and refactors code, runs commands and explains code across a project."
+    },
+    {
+      "id": "zed",
+      "name": "Zed",
+      "publisher": "Zed Industries",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "zed.exe"
+      ],
+      "brief": "Zed: collaborative code editor written in Rust with built-in AI assistance.",
+      "detailed": "Zed is a code editor written in Rust with GPU-accelerated rendering. It supports many languages, real-time collaboration and AI-assisted editing."
+    },
+    {
+      "id": "intellij-idea",
+      "name": "IntelliJ IDEA",
+      "publisher": "JetBrains",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "idea64.exe",
+        "idea.exe"
+      ],
+      "brief": "IntelliJ IDEA: JetBrains IDE for Java, Kotlin and other JVM development.",
+      "detailed": "IntelliJ IDEA is an integrated development environment for Java, Kotlin and other JVM languages. It provides code completion, refactoring, debugging, build tool integration and version control."
+    },
+    {
+      "id": "pycharm",
+      "name": "PyCharm",
+      "publisher": "JetBrains",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "pycharm64.exe",
+        "pycharm.exe"
+      ],
+      "brief": "PyCharm: JetBrains IDE for Python development, debugging and data science.",
+      "detailed": "PyCharm is a JetBrains integrated development environment for Python. It provides code analysis, debugging, testing, virtual environment management and notebook support."
+    },
+    {
+      "id": "webstorm",
+      "name": "WebStorm",
+      "publisher": "JetBrains",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "webstorm64.exe",
+        "webstorm.exe"
+      ],
+      "brief": "WebStorm: JetBrains IDE for JavaScript, TypeScript and web development.",
+      "detailed": "WebStorm is a JetBrains integrated development environment for JavaScript and TypeScript. It supports frameworks such as React, Angular and Vue with refactoring, debugging and testing."
+    },
+    {
+      "id": "rider",
+      "name": "JetBrains Rider",
+      "publisher": "JetBrains",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "rider64.exe",
+        "rider.exe"
+      ],
+      "brief": "JetBrains Rider: cross-platform IDE for .NET, C# and game development.",
+      "detailed": "Rider is a JetBrains integrated development environment for .NET and C#. It is used for desktop, web and Unity or Unreal game development with code analysis, debugging and refactoring."
+    },
+    {
+      "id": "clion",
+      "name": "CLion",
+      "publisher": "JetBrains",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "clion64.exe",
+        "clion.exe"
+      ],
+      "brief": "CLion: JetBrains IDE for C and C++ development.",
+      "detailed": "CLion is a JetBrains integrated development environment for C and C++. It provides CMake and other build system support, code analysis, refactoring and debugging."
+    },
+    {
+      "id": "goland",
+      "name": "GoLand",
+      "publisher": "JetBrains",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "goland64.exe",
+        "goland.exe"
+      ],
+      "brief": "GoLand: JetBrains IDE for Go development.",
+      "detailed": "GoLand is a JetBrains integrated development environment for the Go language. It provides code completion, refactoring, debugging, testing and module support."
+    },
+    {
+      "id": "phpstorm",
+      "name": "PhpStorm",
+      "publisher": "JetBrains",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "phpstorm64.exe",
+        "phpstorm.exe"
+      ],
+      "brief": "PhpStorm: JetBrains IDE for PHP and web development.",
+      "detailed": "PhpStorm is a JetBrains integrated development environment for PHP. It supports frameworks, databases, front-end languages, debugging and testing."
+    },
+    {
+      "id": "datagrip",
+      "name": "DataGrip",
+      "publisher": "JetBrains",
+      "category": "database",
+      "role": "content",
+      "exe": [
+        "datagrip64.exe",
+        "datagrip.exe"
+      ],
+      "brief": "DataGrip: JetBrains IDE for SQL and working with many database engines.",
+      "detailed": "DataGrip is a JetBrains database tool for SQL development. It connects to many database engines and is used to write and run queries, browse schemas and edit data."
+    },
+    {
+      "id": "android-studio",
+      "name": "Android Studio",
+      "publisher": "Google",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "studio64.exe",
+        "studio.exe"
+      ],
+      "brief": "Android Studio: Google's official IDE for building Android apps.",
+      "detailed": "Android Studio is the official integrated development environment for Android apps. It is used to write Kotlin and Java code, design layouts, build with Gradle and run apps on emulators and devices."
+    },
+    {
+      "id": "eclipse",
+      "name": "Eclipse IDE",
+      "publisher": "Eclipse Foundation",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "eclipse.exe"
+      ],
+      "brief": "Eclipse IDE: open-source IDE for Java and other languages with a plugin ecosystem.",
+      "detailed": "Eclipse is an open-source integrated development environment used mainly for Java development. Plugins extend it for C and C++, PHP, modeling and other tools."
+    },
+    {
+      "id": "netbeans",
+      "name": "Apache NetBeans",
+      "publisher": "Apache Software Foundation",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "netbeans64.exe",
+        "netbeans.exe"
+      ],
+      "brief": "Apache NetBeans: open-source IDE for Java, PHP, HTML and JavaScript development.",
+      "detailed": "Apache NetBeans is an open-source integrated development environment. It is used for Java desktop, web and enterprise development and also supports PHP, HTML and JavaScript."
+    },
+    {
+      "id": "sublime-text",
+      "name": "Sublime Text",
+      "publisher": "Sublime HQ",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "sublime_text.exe"
+      ],
+      "brief": "Sublime Text: text and code editor with multiple selections and a command palette.",
+      "detailed": "Sublime Text is a text and source code editor. It offers multiple cursors, a command palette, Goto Anything navigation, syntax highlighting and packages."
+    },
+    {
+      "id": "notepad-plus-plus",
+      "name": "Notepad++",
+      "publisher": "Don Ho",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "notepad++.exe"
+      ],
+      "aumid": [
+        "notepadplusplus_2247w0b46hfww"
+      ],
+      "brief": "Notepad++: free source code and text editor for Windows with tabs and syntax highlighting.",
+      "detailed": "Notepad++ is a free text and source code editor for Windows. It supports tabs, syntax highlighting for many languages, macros, search and replace with regular expressions and plugins."
+    },
+    {
+      "id": "vim",
+      "name": "Vim",
+      "publisher": "Vim",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "gvim.exe",
+        "vim.exe"
+      ],
+      "brief": "Vim: modal text editor for efficient keyboard-driven editing of code and text.",
+      "detailed": "Vim is a highly configurable modal text editor. It is used to edit source code and text files with keyboard commands, macros, plugins and split windows, in a console or in the gVim window."
+    },
+    {
+      "id": "neovim",
+      "name": "Neovim",
+      "publisher": "Neovim",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "nvim-qt.exe",
+        "neovide.exe",
+        "nvim.exe"
+      ],
+      "brief": "Neovim: extensible modal text editor derived from Vim with Lua configuration.",
+      "detailed": "Neovim is a modern fork of Vim with Lua scripting, built-in language server support and asynchronous plugins. It is used for keyboard-driven code editing in a terminal or a graphical front end."
+    },
+    {
+      "id": "emacs",
+      "name": "GNU Emacs",
+      "publisher": "GNU Project",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "emacs.exe",
+        "runemacs.exe"
+      ],
+      "brief": "GNU Emacs: extensible text editor for code, writing, organization and more.",
+      "detailed": "GNU Emacs is an extensible, customizable text editor programmed in Emacs Lisp. It is used for programming, writing, Org mode notes and task lists, email and many other tasks."
+    },
+    {
+      "id": "git-bash",
+      "name": "Git Bash",
+      "publisher": "Git for Windows",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "git-bash.exe",
+        "mintty.exe"
+      ],
+      "brief": "Git Bash: Git for Windows terminal with a bash shell and Unix tools.",
+      "detailed": "Git Bash is the terminal included with Git for Windows. It runs a bash shell with Git and common Unix command-line tools in the mintty terminal window, which MSYS2 and Cygwin also use."
+    },
+    {
+      "id": "github-desktop",
+      "name": "GitHub Desktop",
+      "publisher": "GitHub",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "githubdesktop.exe"
+      ],
+      "brief": "GitHub Desktop: app for cloning repositories, committing changes and opening pull requests on GitHub.",
+      "detailed": "GitHub Desktop is a graphical Git client from GitHub. It is used to clone repositories, review diffs, commit and push changes, switch branches and create pull requests."
+    },
+    {
+      "id": "gitkraken",
+      "name": "GitKraken",
+      "publisher": "Axosoft",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "gitkraken.exe"
+      ],
+      "brief": "GitKraken: visual Git client with a commit graph, merge tool and integrations.",
+      "detailed": "GitKraken Desktop is a graphical Git client. It shows the commit graph, helps resolve merge conflicts and integrates with GitHub, GitLab, Bitbucket and Azure DevOps."
+    },
+    {
+      "id": "sourcetree",
+      "name": "Sourcetree",
+      "publisher": "Atlassian",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "sourcetree.exe"
+      ],
+      "brief": "Sourcetree: free Git client from Atlassian for visualizing and managing repositories.",
+      "detailed": "Sourcetree is a free graphical Git client from Atlassian. It visualizes branches and history and is used to commit, merge, rebase and push changes."
+    },
+    {
+      "id": "tortoisegit",
+      "name": "TortoiseGit",
+      "publisher": "TortoiseGit",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "tortoisegitproc.exe"
+      ],
+      "brief": "TortoiseGit: Windows Explorer shell extension for Git operations.",
+      "detailed": "TortoiseGit integrates Git into the File Explorer context menu. Its dialogs are used to commit, view logs and diffs, merge and push repositories."
+    },
+    {
+      "id": "fork",
+      "name": "Fork",
+      "publisher": "Fork",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "fork.exe"
+      ],
+      "brief": "Fork: Git client for Windows with commit graph, diffs and interactive rebase.",
+      "detailed": "Fork is a graphical Git client. It is used to view history and diffs, stage changes, resolve merge conflicts and run interactive rebases."
+    },
+    {
+      "id": "postman",
+      "name": "Postman",
+      "publisher": "Postman",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "postman.exe"
+      ],
+      "brief": "Postman: API platform for building, sending and testing HTTP requests and collections.",
+      "detailed": "Postman is used to design, send and test API requests. It organizes requests into collections with environments, scripts and automated tests and supports team workspaces and documentation."
+    },
+    {
+      "id": "insomnia",
+      "name": "Insomnia",
+      "publisher": "Kong",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "insomnia.exe"
+      ],
+      "brief": "Insomnia: API client for designing and testing REST, GraphQL and gRPC requests.",
+      "detailed": "Insomnia is an API client and design tool from Kong. It is used to send and debug REST, GraphQL, WebSocket and gRPC requests and to manage API specifications."
+    },
+    {
+      "id": "bruno",
+      "name": "Bruno",
+      "publisher": "Bruno",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "bruno.exe"
+      ],
+      "brief": "Bruno: offline-first API client that stores request collections as plain files.",
+      "detailed": "Bruno is an open-source API client for testing and exploring APIs. It saves collections as plain text files in a folder so they can be versioned with Git."
+    },
+    {
+      "id": "fiddler-classic",
+      "name": "Fiddler Classic",
+      "publisher": "Progress Telerik",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "fiddler.exe"
+      ],
+      "brief": "Fiddler Classic: web debugging proxy for inspecting and modifying HTTP and HTTPS traffic.",
+      "detailed": "Fiddler Classic is a web debugging proxy for Windows. It captures, inspects and modifies HTTP and HTTPS traffic between apps and servers and is used for troubleshooting and performance testing."
+    },
+    {
+      "id": "wireshark",
+      "name": "Wireshark",
+      "publisher": "Wireshark Foundation",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "wireshark.exe"
+      ],
+      "brief": "Wireshark: network protocol analyzer for capturing and inspecting packets.",
+      "detailed": "Wireshark captures network traffic and decodes hundreds of protocols. It is used to troubleshoot network problems, analyze packet captures and study protocol behavior."
+    },
+    {
+      "id": "docker-desktop",
+      "name": "Docker Desktop",
+      "publisher": "Docker",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "docker desktop.exe"
+      ],
+      "aumid": [
+        "docker.dockerforwindows.settings"
+      ],
+      "brief": "Docker Desktop: app for building, running and managing containers and images on Windows.",
+      "detailed": "Docker Desktop runs the Docker engine and Kubernetes on Windows using WSL or Hyper-V virtualization. Its dashboard is used to manage containers, images, volumes and extensions."
+    },
+    {
+      "id": "podman-desktop",
+      "name": "Podman Desktop",
+      "publisher": "Red Hat",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "podman desktop.exe"
+      ],
+      "brief": "Podman Desktop: graphical app for managing Podman containers, images, pods and Kubernetes.",
+      "detailed": "Podman Desktop is a graphical tool for working with containers through Podman. It is used to create and manage containers, images, pods and volumes, run a Podman machine and work with Kubernetes clusters."
+    },
+    {
+      "id": "rancher-desktop",
+      "name": "Rancher Desktop",
+      "publisher": "SUSE",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "rancher desktop.exe"
+      ],
+      "brief": "Rancher Desktop: app that runs Kubernetes and container tools locally on the desktop.",
+      "detailed": "Rancher Desktop provides local Kubernetes and container management on the desktop. It runs a selectable Kubernetes version with containerd or Moby and includes tools such as kubectl, nerdctl and the Docker CLI."
+    },
+    {
+      "id": "ssms",
+      "name": "SQL Server Management Studio",
+      "publisher": "Microsoft",
+      "category": "database",
+      "role": "app",
+      "exe": [
+        "ssms.exe"
+      ],
+      "brief": "SQL Server Management Studio: Microsoft tool for managing SQL Server and Azure SQL databases and writing queries.",
+      "detailed": "SQL Server Management Studio is used to configure, manage and administer SQL Server and Azure SQL databases. It provides an object explorer, query editor, execution plans and tools for backups, security and jobs."
+    },
+    {
+      "id": "azure-data-studio",
+      "name": "Azure Data Studio",
+      "publisher": "Microsoft",
+      "category": "database",
+      "role": "app",
+      "exe": [
+        "azuredatastudio.exe"
+      ],
+      "brief": "Azure Data Studio: retired cross-platform data tool for SQL queries, notebooks and database management.",
+      "detailed": "Azure Data Studio is a cross-platform database tool for SQL Server, Azure SQL and PostgreSQL. It provides a query editor, notebooks, dashboards and extensions, and Microsoft has retired it in favor of other tools."
+    },
+    {
+      "id": "dbeaver",
+      "name": "DBeaver",
+      "publisher": "DBeaver",
+      "category": "database",
+      "role": "app",
+      "exe": [
+        "dbeaver.exe"
+      ],
+      "brief": "DBeaver: universal database client for SQL queries, schema browsing and data editing.",
+      "detailed": "DBeaver is a database management tool that connects to many relational and NoSQL databases. It is used to browse schemas, write and run SQL, edit data and create diagrams."
+    },
+    {
+      "id": "mysql-workbench",
+      "name": "MySQL Workbench",
+      "publisher": "Oracle",
+      "category": "database",
+      "role": "app",
+      "exe": [
+        "mysqlworkbench.exe"
+      ],
+      "brief": "MySQL Workbench: visual tool for MySQL database design, SQL development and administration.",
+      "detailed": "MySQL Workbench is the official MySQL desktop tool. It is used for data modeling, writing and running SQL queries, server administration and data migration."
+    },
+    {
+      "id": "pgadmin",
+      "name": "pgAdmin 4",
+      "publisher": "pgAdmin Development Team",
+      "category": "database",
+      "role": "app",
+      "exe": [
+        "pgadmin4.exe"
+      ],
+      "brief": "pgAdmin: administration and development tool for PostgreSQL databases.",
+      "detailed": "pgAdmin is the open-source management tool for PostgreSQL. It is used to browse database objects, run queries, view execution plans and manage users, backups and servers."
+    },
+    {
+      "id": "mongodb-compass",
+      "name": "MongoDB Compass",
+      "publisher": "MongoDB",
+      "category": "database",
+      "role": "app",
+      "exe": [
+        "mongodbcompass.exe"
+      ],
+      "brief": "MongoDB Compass: graphical client for querying, analyzing and managing MongoDB data.",
+      "detailed": "MongoDB Compass is the official graphical interface for MongoDB. It is used to explore collections and documents, build queries and aggregation pipelines, analyze schemas and manage indexes."
+    },
+    {
+      "id": "db-browser-for-sqlite",
+      "name": "DB Browser for SQLite",
+      "publisher": "DB Browser for SQLite",
+      "category": "database",
+      "role": "content",
+      "exe": [
+        "db browser for sqlite.exe",
+        "db browser for sqlcipher.exe"
+      ],
+      "brief": "DB Browser for SQLite: visual tool for creating, browsing, querying and editing SQLite database files.",
+      "detailed": "DB Browser for SQLite is an open-source tool for SQLite database files. It is used to create and design tables, browse and edit records, run SQL queries and import or export data as CSV and SQL."
+    },
+    {
+      "id": "studio-3t",
+      "name": "Studio 3T",
+      "publisher": "Studio 3T",
+      "category": "database",
+      "role": "app",
+      "exe": [
+        "studio 3t.exe"
+      ],
+      "brief": "Studio 3T: MongoDB client and IDE for querying, editing, importing and migrating data.",
+      "detailed": "Studio 3T is a graphical client for MongoDB. It is used to browse collections, build queries visually or with SQL, write aggregation pipelines, edit documents and import, export and migrate data."
+    },
+    {
+      "id": "redis-insight",
+      "name": "Redis Insight",
+      "publisher": "Redis",
+      "category": "database",
+      "role": "app",
+      "exe": [
+        "redis insight.exe"
+      ],
+      "brief": "Redis Insight: graphical Redis client for browsing keys, running commands and analyzing memory and performance.",
+      "detailed": "Redis Insight is the graphical client from Redis for Redis databases. It is used to browse and edit keys and data structures, run commands in a workbench and analyze memory use and slow queries."
+    },
+    {
+      "id": "windbg",
+      "name": "WinDbg",
+      "publisher": "Microsoft",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "dbgx.shell.exe",
+        "windbg.exe"
+      ],
+      "aumid": [
+        "microsoft.windbg_8wekyb3d8bbwe"
+      ],
+      "brief": "WinDbg: Microsoft debugger for Windows applications, drivers, kernels and crash dumps.",
+      "detailed": "WinDbg is the Microsoft debugger for user-mode applications, drivers and the Windows kernel. It is used to analyze crash dumps, step through code, inspect memory and record time travel traces."
+    },
+    {
+      "id": "process-explorer",
+      "name": "Process Explorer",
+      "publisher": "Microsoft Sysinternals",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "procexp.exe",
+        "procexp64.exe",
+        "procexp64a.exe"
+      ],
+      "brief": "Process Explorer: Sysinternals tool showing detailed process trees, handles and loaded DLLs.",
+      "detailed": "Process Explorer is a task manager replacement from Sysinternals. It shows a process tree with CPU and memory use, open handles, loaded DLLs and signatures, and is used to troubleshoot running programs."
+    },
+    {
+      "id": "process-monitor",
+      "name": "Process Monitor",
+      "publisher": "Microsoft Sysinternals",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "procmon.exe",
+        "procmon64.exe",
+        "procmon64a.exe"
+      ],
+      "brief": "Process Monitor: Sysinternals tool that logs file, registry, network and process activity in real time.",
+      "detailed": "Process Monitor records real-time file system, registry, network and process and thread activity. It is used to troubleshoot application failures, permission problems and configuration issues."
+    },
+    {
+      "id": "autoruns",
+      "name": "Autoruns",
+      "publisher": "Microsoft Sysinternals",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "autoruns.exe",
+        "autoruns64.exe",
+        "autoruns64a.exe"
+      ],
+      "brief": "Autoruns: Sysinternals tool listing everything configured to start automatically in Windows.",
+      "detailed": "Autoruns shows programs, services, drivers, scheduled tasks and extensions configured to run automatically. It is used to find and disable unwanted startup entries and malware persistence."
+    },
+    {
+      "id": "tcpview",
+      "name": "TCPView",
+      "publisher": "Microsoft Sysinternals",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "tcpview.exe",
+        "tcpview64.exe",
+        "tcpview64a.exe"
+      ],
+      "brief": "TCPView: Sysinternals tool listing all TCP and UDP endpoints and their owning processes.",
+      "detailed": "TCPView lists active TCP and UDP connections and listening ports along with the process that owns each one. It is used to see which programs communicate over the network and to close connections."
+    },
+    {
+      "id": "azure-storage-explorer",
+      "name": "Azure Storage Explorer",
+      "publisher": "Microsoft",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "storageexplorer.exe"
+      ],
+      "brief": "Azure Storage Explorer: tool for managing Azure blobs, files, queues and tables.",
+      "detailed": "Azure Storage Explorer connects to Azure Storage accounts and Data Lake storage. It is used to upload, download and manage blobs, file shares, queues and tables."
+    },
+    {
+      "id": "unity-hub",
+      "name": "Unity Hub",
+      "publisher": "Unity Technologies",
+      "category": "development",
+      "role": "app",
+      "exe": [
+        "unity hub.exe"
+      ],
+      "brief": "Unity Hub: launcher for managing Unity Editor versions, projects, platform modules and licenses.",
+      "detailed": "Unity Hub manages Unity projects and installations of the Unity Editor. It is used to create and open projects, install editor versions and platform modules, and manage licenses and learning templates."
+    },
+    {
+      "id": "unity-editor",
+      "name": "Unity Editor",
+      "publisher": "Unity Technologies",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "unity.exe"
+      ],
+      "brief": "Unity Editor: game engine editor for building 2D, 3D, mobile and XR games.",
+      "detailed": "The Unity Editor is used to build games and interactive experiences with the Unity engine. It provides scene editing, asset management, C# scripting, physics, animation and builds for many platforms."
+    },
+    {
+      "id": "unreal-editor",
+      "name": "Unreal Editor",
+      "publisher": "Epic Games",
+      "category": "development",
+      "role": "content",
+      "exe": [
+        "unrealeditor.exe",
+        "ue4editor.exe"
+      ],
+      "brief": "Unreal Editor: Unreal Engine editor for creating games, films and real-time 3D content.",
+      "detailed": "Unreal Editor is the authoring environment for Unreal Engine. It is used to build levels, edit materials and animations, write Blueprints and C++ code and package games and visualizations."
+    },
+    {
+      "id": "rstudio",
+      "name": "RStudio",
+      "publisher": "Posit",
+      "category": "science",
+      "role": "content",
+      "exe": [
+        "rstudio.exe"
+      ],
+      "brief": "RStudio: IDE for the R language with a console, editor, plots and package tools.",
+      "detailed": "RStudio is an integrated development environment for the R programming language. It is used for statistical analysis, data science, plotting, R Markdown and Quarto documents and package development."
+    },
+    {
+      "id": "positron",
+      "name": "Positron",
+      "publisher": "Posit",
+      "category": "science",
+      "role": "content",
+      "exe": [
+        "positron.exe"
+      ],
+      "brief": "Positron: data science IDE from Posit for Python and R.",
+      "detailed": "Positron is a data science development environment from Posit built on the Visual Studio Code platform. It supports Python and R with consoles, a variables pane, plots, data viewers and notebooks."
+    },
+    {
+      "id": "matlab",
+      "name": "MATLAB",
+      "publisher": "MathWorks",
+      "category": "science",
+      "role": "content",
+      "exe": [
+        "matlab.exe"
+      ],
+      "brief": "MATLAB: numerical computing environment for analysis, algorithms, modeling and plotting.",
+      "detailed": "MATLAB is a programming and numeric computing platform from MathWorks. Engineers and scientists use it to analyze data, develop algorithms, create models and simulations and plot results."
+    },
+    {
+      "id": "jupyterlab-desktop",
+      "name": "JupyterLab Desktop",
+      "publisher": "Project Jupyter",
+      "category": "science",
+      "role": "content",
+      "exe": [
+        "jupyterlab.exe"
+      ],
+      "brief": "JupyterLab Desktop: desktop app for running JupyterLab notebooks locally.",
+      "detailed": "JupyterLab Desktop packages the JupyterLab notebook environment as a desktop app. It is used to open and run notebooks, code consoles and terminals with local Python environments."
+    },
+    {
+      "id": "putty",
+      "name": "PuTTY",
+      "publisher": "Simon Tatham",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "putty.exe"
+      ],
+      "brief": "PuTTY: SSH and Telnet client for connecting to remote servers.",
+      "detailed": "PuTTY is a free terminal client for SSH, Telnet, rlogin and serial connections. It is used to log in to remote servers and network devices and to manage saved sessions and keys."
+    },
+    {
+      "id": "kitty-ssh",
+      "name": "KiTTY",
+      "publisher": "KiTTY",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "kitty.exe"
+      ],
+      "brief": "KiTTY: fork of PuTTY with extra session management and automation features.",
+      "detailed": "KiTTY is a Windows SSH and Telnet client derived from PuTTY. It adds session filters, automatic login scripts, portability and other conveniences."
+    },
+    {
+      "id": "mobaxterm",
+      "name": "MobaXterm",
+      "publisher": "Mobatek",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "mobaxterm.exe"
+      ],
+      "brief": "MobaXterm: terminal with SSH, X11 server, SFTP browser and network tools.",
+      "detailed": "MobaXterm is an all-in-one remote computing toolbox. It combines a tabbed SSH terminal, an X11 server, an SFTP browser, remote desktop sessions and Unix commands."
+    },
+    {
+      "id": "winscp",
+      "name": "WinSCP",
+      "publisher": "Martin Prikryl",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "winscp.exe"
+      ],
+      "brief": "WinSCP: SFTP, SCP and FTP client for transferring files to remote servers.",
+      "detailed": "WinSCP is a file transfer client for SFTP, SCP, FTP, WebDAV and S3. It is used to copy and synchronize files between the PC and remote servers and to edit remote files."
+    },
+    {
+      "id": "filezilla",
+      "name": "FileZilla",
+      "publisher": "FileZilla Project",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "filezilla.exe"
+      ],
+      "brief": "FileZilla: FTP, FTPS and SFTP client for uploading and downloading files.",
+      "detailed": "FileZilla is an open-source file transfer client. It connects to FTP, FTPS and SFTP servers to upload, download and manage remote files with a site manager and transfer queue."
+    },
+    {
+      "id": "termius",
+      "name": "Termius",
+      "publisher": "Termius",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "termius.exe"
+      ],
+      "brief": "Termius: SSH client with synced hosts, keys and snippets across devices.",
+      "detailed": "Termius is an SSH and SFTP client. It organizes hosts, keys and command snippets and syncs them across devices for connecting to servers."
+    },
+    {
+      "id": "tabby",
+      "name": "Tabby",
+      "publisher": "Eugeny",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "tabby.exe"
+      ],
+      "brief": "Tabby: configurable terminal app with SSH, serial connections and tabs.",
+      "detailed": "Tabby is a cross-platform terminal emulator. It supports local shells, SSH and serial connections, split panes, profiles and plugins."
+    },
+    {
+      "id": "wezterm",
+      "name": "WezTerm",
+      "publisher": "Wez Furlong",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "wezterm-gui.exe"
+      ],
+      "brief": "WezTerm: GPU-accelerated terminal emulator and multiplexer configured with Lua.",
+      "detailed": "WezTerm is a GPU-accelerated terminal emulator and multiplexer. It supports tabs, panes, SSH domains and configuration through Lua scripts."
+    },
+    {
+      "id": "alacritty",
+      "name": "Alacritty",
+      "publisher": "Alacritty",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "alacritty.exe"
+      ],
+      "brief": "Alacritty: GPU-accelerated terminal emulator configured with a text file.",
+      "detailed": "Alacritty is a terminal emulator that uses the GPU for rendering. It is configured with a text file and is used to run shells and command-line programs."
+    },
+    {
+      "id": "hyper-terminal",
+      "name": "Hyper",
+      "publisher": "Vercel",
+      "category": "terminal",
+      "role": "app",
+      "exe": [
+        "hyper.exe"
+      ],
+      "brief": "Hyper: terminal emulator built on web technologies with plugins and themes.",
+      "detailed": "Hyper is an Electron-based terminal emulator. It runs local shells with tabs and panes and can be extended with JavaScript plugins and themes."
+    },
+    {
+      "id": "adobe-photoshop",
+      "name": "Adobe Photoshop",
+      "publisher": "Adobe",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "photoshop.exe"
+      ],
+      "brief": "Adobe Photoshop: raster image editor for photo retouching, compositing and digital art.",
+      "detailed": "Adobe Photoshop is a professional raster graphics editor. It is used for photo retouching, compositing, layered designs, digital painting and preparing images for print and the web."
+    },
+    {
+      "id": "adobe-illustrator",
+      "name": "Adobe Illustrator",
+      "publisher": "Adobe",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "illustrator.exe"
+      ],
+      "brief": "Adobe Illustrator: vector graphics editor for logos, illustrations, icons and print layouts.",
+      "detailed": "Adobe Illustrator is a vector graphics application. It is used to create logos, icons, illustrations, typography, infographics and print designs that scale without losing quality."
+    },
+    {
+      "id": "adobe-indesign",
+      "name": "Adobe InDesign",
+      "publisher": "Adobe",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "indesign.exe"
+      ],
+      "brief": "Adobe InDesign: page layout app for books, magazines, brochures and digital publications.",
+      "detailed": "Adobe InDesign is a desktop publishing and page layout application. It is used to design books, magazines, brochures, posters and interactive documents with master pages, styles and typography controls."
+    },
+    {
+      "id": "adobe-premiere-pro",
+      "name": "Adobe Premiere Pro",
+      "publisher": "Adobe",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "adobe premiere pro.exe"
+      ],
+      "brief": "Adobe Premiere Pro: timeline video editor for cutting footage and adding titles, audio and color correction.",
+      "detailed": "Adobe Premiere Pro is a video editing application in Adobe Creative Cloud. It is used to cut and arrange footage on a timeline, add titles, transitions and effects, mix audio, correct color and export videos for broadcast, film and the web."
+    },
+    {
+      "id": "adobe-after-effects",
+      "name": "Adobe After Effects",
+      "publisher": "Adobe",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "afterfx.exe"
+      ],
+      "brief": "Adobe After Effects: motion graphics and visual effects app for video compositing and animation.",
+      "detailed": "Adobe After Effects is used for motion graphics, animation and visual effects. It composites layers of video, graphics and text with keyframes, masks, tracking and effects."
+    },
+    {
+      "id": "adobe-lightroom",
+      "name": "Adobe Lightroom",
+      "publisher": "Adobe",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "lightroom.exe"
+      ],
+      "brief": "Adobe Lightroom: photo organizer and editor for cataloging and developing digital and raw photos.",
+      "detailed": "Adobe Lightroom and Lightroom Classic organize photo libraries and edit digital and raw images. They are used to import, rate and tag photos, adjust exposure and color, apply presets and export finished images."
+    },
+    {
+      "id": "adobe-bridge",
+      "name": "Adobe Bridge",
+      "publisher": "Adobe",
+      "category": "photo",
+      "role": "app",
+      "exe": [
+        "adobe bridge.exe"
+      ],
+      "brief": "Adobe Bridge: digital asset manager for browsing, organizing and previewing photos and creative files.",
+      "detailed": "Adobe Bridge is a file browser and digital asset manager for creative work. It is used to preview, rate, tag and batch rename photos and media files, edit metadata and send files to other Adobe apps."
+    },
+    {
+      "id": "adobe-acrobat",
+      "name": "Adobe Acrobat",
+      "publisher": "Adobe",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "acrobat.exe"
+      ],
+      "brief": "Adobe Acrobat: PDF app for viewing, editing, signing, converting and commenting on PDF files.",
+      "detailed": "Adobe Acrobat opens, creates and edits PDF documents. It is used to read and comment on PDFs, fill and sign forms, combine and convert files and protect documents."
+    },
+    {
+      "id": "adobe-acrobat-reader",
+      "name": "Adobe Acrobat Reader",
+      "publisher": "Adobe",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "acrord32.exe"
+      ],
+      "brief": "Adobe Acrobat Reader: free app for viewing, printing, commenting on and signing PDF files.",
+      "detailed": "Adobe Acrobat Reader is the free Adobe PDF viewer. It is used to open, print and search PDF documents, add comments and fill and sign forms."
+    },
+    {
+      "id": "adobe-creative-cloud",
+      "name": "Adobe Creative Cloud",
+      "publisher": "Adobe",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "creative cloud.exe"
+      ],
+      "brief": "Adobe Creative Cloud: desktop app for installing, updating and launching Adobe apps and managing fonts.",
+      "detailed": "The Adobe Creative Cloud desktop app installs, updates and launches Adobe applications such as Photoshop, Illustrator and Premiere Pro. It also manages Adobe Fonts, Creative Cloud Libraries and the Adobe account."
+    },
+    {
+      "id": "figma",
+      "name": "Figma",
+      "publisher": "Figma",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "figma.exe"
+      ],
+      "brief": "Figma: collaborative interface design tool for wireframes, prototypes and design systems.",
+      "detailed": "Figma is a collaborative design tool for user interfaces. It is used to create wireframes, high-fidelity designs and interactive prototypes, maintain design systems and share files for feedback and developer handoff."
+    },
+    {
+      "id": "canva",
+      "name": "Canva",
+      "publisher": "Canva",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "canva.exe"
+      ],
+      "brief": "Canva: online design app for social graphics, presentations, documents and videos from templates.",
+      "detailed": "Canva is a design platform with templates for social media graphics, presentations, posters, documents and videos. It is used to create and edit designs with drag-and-drop elements, photos and text and to share them with others."
+    },
+    {
+      "id": "coreldraw",
+      "name": "CorelDRAW",
+      "publisher": "Corel",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "coreldrw.exe"
+      ],
+      "brief": "CorelDRAW: vector illustration and page layout application for graphic design.",
+      "detailed": "CorelDRAW is a vector graphics editor in the CorelDRAW Graphics Suite. It is used for illustrations, logos, signage, layouts and print-ready designs."
+    },
+    {
+      "id": "gimp",
+      "name": "GIMP",
+      "publisher": "The GIMP Team",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "gimp-2.10.exe",
+        "gimp-3.0.exe"
+      ],
+      "brief": "GIMP: free and open-source raster image editor for photo retouching and graphics.",
+      "detailed": "GIMP is a free image editor for photo retouching, image composition and creating graphics. It supports layers, masks, filters, selection tools and plug-ins."
+    },
+    {
+      "id": "inkscape",
+      "name": "Inkscape",
+      "publisher": "Inkscape Project",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "inkscape.exe"
+      ],
+      "brief": "Inkscape: free and open-source vector graphics editor working with SVG files.",
+      "detailed": "Inkscape is a free vector graphics editor that uses SVG as its native format. It is used to draw illustrations, diagrams, logos and icons and to prepare files for cutting and printing."
+    },
+    {
+      "id": "krita",
+      "name": "Krita",
+      "publisher": "Krita Foundation",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "krita.exe"
+      ],
+      "brief": "Krita: free digital painting app for illustration, concept art and comics.",
+      "detailed": "Krita is a free and open-source painting program. Artists use it for digital painting, illustration, concept art, comics and frame-by-frame animation with brushes and layers."
+    },
+    {
+      "id": "paint-net",
+      "name": "Paint.NET",
+      "publisher": "dotPDN",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "paintdotnet.exe"
+      ],
+      "brief": "Paint.NET: free Windows image and photo editor with layers, effects and plugins.",
+      "detailed": "Paint.NET is a free image and photo editor for Windows. It provides layers, adjustments, effects, selection tools and plugin support for editing pictures and graphics."
+    },
+    {
+      "id": "irfanview",
+      "name": "IrfanView",
+      "publisher": "Irfan Skiljan",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "i_view64.exe",
+        "i_view32.exe"
+      ],
+      "brief": "IrfanView: image viewer and converter for Windows with batch processing.",
+      "detailed": "IrfanView is a compact image viewer for Windows that opens many graphic and media formats. It is used to view, crop, resize, rotate and batch convert or rename images."
+    },
+    {
+      "id": "xnview",
+      "name": "XnView MP",
+      "publisher": "XnSoft",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "xnviewmp.exe",
+        "xnview.exe"
+      ],
+      "brief": "XnView MP: image viewer, browser and converter supporting hundreds of formats.",
+      "detailed": "XnView MP is an image viewer and media browser that reads hundreds of file formats. It is used to browse folders, view and organize photos, edit metadata and batch convert images."
+    },
+    {
+      "id": "faststone-image-viewer",
+      "name": "FastStone Image Viewer",
+      "publisher": "FastStone Soft",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "fsviewer.exe"
+      ],
+      "brief": "FastStone Image Viewer: image browser, viewer and editor with batch conversion.",
+      "detailed": "FastStone Image Viewer browses, views and edits images. It provides a thumbnail browser, full-screen viewing, basic editing, slideshows and batch conversion and renaming."
+    },
+    {
+      "id": "imageglass",
+      "name": "ImageGlass",
+      "publisher": "Duong Dieu Phap",
+      "category": "photo",
+      "role": "content",
+      "exe": [
+        "imageglass.exe"
+      ],
+      "brief": "ImageGlass: open-source image viewer for Windows supporting many image formats.",
+      "detailed": "ImageGlass is an open-source image viewer for Windows that supports many formats including WebP, AVIF, HEIC and SVG. It is used to browse and view the pictures in a folder."
+    },
+    {
+      "id": "blender",
+      "name": "Blender",
+      "publisher": "Blender Foundation",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "blender.exe"
+      ],
+      "brief": "Blender: free 3D creation suite for modeling, animation, rendering and video editing.",
+      "detailed": "Blender is a free and open-source 3D creation suite. It is used for modeling, sculpting, rigging, animation, simulation, rendering, compositing and video editing."
+    },
+    {
+      "id": "davinci-resolve",
+      "name": "DaVinci Resolve",
+      "publisher": "Blackmagic Design",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "resolve.exe"
+      ],
+      "brief": "DaVinci Resolve: video editing, color grading, visual effects and audio post-production app.",
+      "detailed": "DaVinci Resolve combines video editing, color correction, visual effects with Fusion and audio post-production with Fairlight. It is used to edit footage, grade color and deliver finished videos."
+    },
+    {
+      "id": "shotcut",
+      "name": "Shotcut",
+      "publisher": "Meltytech",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "shotcut.exe"
+      ],
+      "brief": "Shotcut: free and open-source cross-platform video editor.",
+      "detailed": "Shotcut is a free video editor that works with many formats. It is used to cut and arrange clips on a timeline, add filters, transitions and audio and export videos."
+    },
+    {
+      "id": "kdenlive",
+      "name": "Kdenlive",
+      "publisher": "KDE",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "kdenlive.exe"
+      ],
+      "brief": "Kdenlive: open-source multitrack video editor from KDE.",
+      "detailed": "Kdenlive is a free multitrack video editor. It is used to edit video and audio on a timeline with effects, transitions, titles and proxy clips."
+    },
+    {
+      "id": "openshot",
+      "name": "OpenShot",
+      "publisher": "OpenShot Studios",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "openshot-qt.exe"
+      ],
+      "brief": "OpenShot: free and open-source video editor for simple timeline editing.",
+      "detailed": "OpenShot is a free video editor. It is used to trim and arrange clips, add titles, transitions and effects and export videos in common formats."
+    },
+    {
+      "id": "handbrake",
+      "name": "HandBrake",
+      "publisher": "HandBrake Team",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "handbrake.exe"
+      ],
+      "brief": "HandBrake: open-source video transcoder for converting videos between formats.",
+      "detailed": "HandBrake converts video files and discs into other formats and sizes. It is used to compress videos, change codecs and resolution and add subtitles using presets."
+    },
+    {
+      "id": "obs-studio",
+      "name": "OBS Studio",
+      "publisher": "OBS Project",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "obs64.exe",
+        "obs32.exe"
+      ],
+      "brief": "OBS Studio: free software for screen recording and live streaming.",
+      "detailed": "OBS Studio captures screens, windows, cameras and audio and mixes them into scenes. It is used to record videos and stream live to platforms such as Twitch and YouTube."
+    },
+    {
+      "id": "camtasia",
+      "name": "Camtasia",
+      "publisher": "TechSmith",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "camtasiastudio.exe"
+      ],
+      "brief": "Camtasia: screen recorder and video editor for tutorials and training videos.",
+      "detailed": "Camtasia records the screen and webcam and edits the footage on a timeline. It is used to make tutorials, product demos and training videos with annotations, callouts and quizzes."
+    },
+    {
+      "id": "snagit",
+      "name": "Snagit",
+      "publisher": "TechSmith",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "snagit32.exe",
+        "snagiteditor.exe"
+      ],
+      "brief": "Snagit: screen capture tool for screenshots, scrolling captures, recordings and annotations.",
+      "detailed": "Snagit captures screenshots, scrolling windows and short screen recordings. Its editor is used to annotate, blur, crop and combine captures into guides and share them."
+    },
+    {
+      "id": "sharex",
+      "name": "ShareX",
+      "publisher": "ShareX Team",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "sharex.exe"
+      ],
+      "brief": "ShareX: free screen capture, recording and file sharing tool with automation.",
+      "detailed": "ShareX captures screenshots and screen recordings and can annotate and upload them automatically. It also includes tools such as a color picker, OCR, a ruler and screen recording to GIF."
+    },
+    {
+      "id": "greenshot",
+      "name": "Greenshot",
+      "publisher": "Greenshot",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "greenshot.exe"
+      ],
+      "brief": "Greenshot: open-source screenshot tool with quick annotation and export.",
+      "detailed": "Greenshot captures regions, windows or the full screen. It is used to annotate, highlight and blur screenshots and send them to files, the clipboard, printers or other apps."
+    },
+    {
+      "id": "loom",
+      "name": "Loom",
+      "publisher": "Atlassian",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "loom.exe"
+      ],
+      "brief": "Loom: screen and camera recorder for sharing quick video messages.",
+      "detailed": "Loom records the screen, camera and microphone into video messages. Recordings upload automatically and are shared by link with comments, reactions and transcripts."
+    },
+    {
+      "id": "descript",
+      "name": "Descript",
+      "publisher": "Descript",
+      "category": "video",
+      "role": "app",
+      "exe": [
+        "descript.exe"
+      ],
+      "brief": "Descript: audio and video editor that edits media by editing its transcript.",
+      "detailed": "Descript transcribes recordings and lets the media be edited by editing the text. It is used to produce podcasts and videos with screen recording, filler word removal and voice tools."
+    },
+    {
+      "id": "audacity",
+      "name": "Audacity",
+      "publisher": "Muse Group",
+      "category": "audio",
+      "role": "app",
+      "exe": [
+        "audacity.exe"
+      ],
+      "brief": "Audacity: free audio editor and recorder for editing, mixing and effects.",
+      "detailed": "Audacity is a free, open-source audio editor and recorder. It is used to record, cut, mix and clean up audio with effects and export to common formats."
+    },
+    {
+      "id": "adobe-audition",
+      "name": "Adobe Audition",
+      "publisher": "Adobe",
+      "category": "audio",
+      "role": "app",
+      "exe": [
+        "adobe audition.exe"
+      ],
+      "brief": "Adobe Audition: audio workstation for recording, editing, restoring and mixing sound.",
+      "detailed": "Adobe Audition is a digital audio workstation for recording, editing and mixing sound. It is used for podcasts, voice-over, audio restoration and noise reduction, and mixing soundtracks for video."
+    },
+    {
+      "id": "fl-studio",
+      "name": "FL Studio",
+      "publisher": "Image-Line",
+      "category": "audio",
+      "role": "app",
+      "exe": [
+        "fl64.exe",
+        "fl.exe"
+      ],
+      "brief": "FL Studio: digital audio workstation for music production with pattern-based sequencing.",
+      "detailed": "FL Studio is a digital audio workstation for composing, arranging, recording and mixing music. It uses a pattern-based step sequencer, piano roll, mixer and plugins."
+    },
+    {
+      "id": "reaper",
+      "name": "REAPER",
+      "publisher": "Cockos",
+      "category": "audio",
+      "role": "app",
+      "exe": [
+        "reaper.exe"
+      ],
+      "brief": "REAPER: digital audio workstation for recording, editing and mixing audio and MIDI.",
+      "detailed": "REAPER is a digital audio workstation from Cockos. It is used for multitrack recording, audio and MIDI editing, mixing and mastering with extensive customization."
+    },
+    {
+      "id": "autocad",
+      "name": "AutoCAD",
+      "publisher": "Autodesk",
+      "category": "engineering",
+      "role": "content",
+      "exe": [
+        "acad.exe"
+      ],
+      "brief": "AutoCAD: computer-aided design software for 2D drafting and 3D modeling.",
+      "detailed": "AutoCAD is Autodesk computer-aided design software. Architects, engineers and drafters use it to create precise 2D drawings and 3D models in DWG files."
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "publisher": "Spotify",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "spotify.exe"
+      ],
+      "aumid": [
+        "spotifyab.spotifymusic_zpdnekdrzrea0"
+      ],
+      "brief": "Spotify: music and podcast streaming app with playlists and recommendations.",
+      "detailed": "Spotify streams music, podcasts and audiobooks. It is used to search for songs and artists, build and follow playlists, get personalized recommendations and control playback on other devices."
+    },
+    {
+      "id": "vlc",
+      "name": "VLC media player",
+      "publisher": "VideoLAN",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "vlc.exe"
+      ],
+      "brief": "VLC media player: free player for almost any video and audio file, disc or stream.",
+      "detailed": "VLC is a free and open-source media player that plays most video and audio formats, discs and network streams. It also converts media, records streams and supports subtitles and filters."
+    },
+    {
+      "id": "apple-music",
+      "name": "Apple Music",
+      "publisher": "Apple",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "applemusic.exe"
+      ],
+      "aumid": [
+        "appleinc.applemusicwin_nzyj5cx40ttqa"
+      ],
+      "brief": "Apple Music: Apple's music streaming and library app for Windows.",
+      "detailed": "Apple Music for Windows streams the Apple Music catalog and plays a personal music library. It is used to browse and play songs, albums, playlists and radio and to sync the library across devices."
+    },
+    {
+      "id": "itunes",
+      "name": "iTunes",
+      "publisher": "Apple",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "itunes.exe"
+      ],
+      "aumid": [
+        "appleinc.itunes_nzyj5cx40ttqa"
+      ],
+      "brief": "iTunes: Apple's media library app for music, podcasts and syncing iPhone and iPad.",
+      "detailed": "iTunes manages a library of music, videos and podcasts on Windows. It is also used to back up, restore and sync iPhone and iPad devices."
+    },
+    {
+      "id": "apple-tv",
+      "name": "Apple TV",
+      "publisher": "Apple",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "appletv.exe"
+      ],
+      "aumid": [
+        "appleinc.appletvwin_nzyj5cx40ttqa"
+      ],
+      "brief": "Apple TV: app for streaming Apple TV shows and films and playing purchased videos.",
+      "detailed": "The Apple TV app for Windows streams Apple TV series and films. It also plays movies and TV shows bought or rented from Apple."
+    },
+    {
+      "id": "netflix",
+      "name": "Netflix",
+      "publisher": "Netflix",
+      "category": "media",
+      "role": "app",
+      "exe": [],
+      "aumid": [
+        "4df9e0f8.netflix_mcm4njqhnhss8"
+      ],
+      "brief": "Netflix: streaming app for watching Netflix series, films and games.",
+      "detailed": "The Netflix app streams series, films and documentaries from the Netflix catalog. It is used to browse and watch titles, manage profiles and continue watching across devices."
+    },
+    {
+      "id": "prime-video",
+      "name": "Prime Video",
+      "publisher": "Amazon",
+      "category": "media",
+      "role": "app",
+      "exe": [],
+      "aumid": [
+        "amazonvideo.primevideo_pwbj9vvecjh7j"
+      ],
+      "brief": "Prime Video: Amazon streaming app for movies, series and live sports.",
+      "detailed": "Prime Video streams films, series and live events included with Amazon Prime or rented and purchased. It is used to browse, watch and download titles for offline viewing."
+    },
+    {
+      "id": "disney-plus",
+      "name": "Disney+",
+      "publisher": "Disney",
+      "category": "media",
+      "role": "app",
+      "exe": [],
+      "aumid": [
+        "disney.37853fc22b2ce_6rarf9sa4v8jt"
+      ],
+      "brief": "Disney+: streaming app for Disney, Pixar, Marvel, Star Wars and National Geographic titles.",
+      "detailed": "Disney+ streams films and series from Disney, Pixar, Marvel, Star Wars and National Geographic. It is used to browse and watch titles and download them for offline viewing."
+    },
+    {
+      "id": "mpc-hc",
+      "name": "MPC-HC",
+      "publisher": "MPC-HC Team",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "mpc-hc64.exe",
+        "mpc-hc.exe"
+      ],
+      "brief": "MPC-HC: open-source media player for Windows with broad format support.",
+      "detailed": "Media Player Classic Home Cinema is an open-source media player for Windows. It plays most video and audio formats with subtitle support and low resource use."
+    },
+    {
+      "id": "mpv",
+      "name": "mpv",
+      "publisher": "mpv",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "mpv.exe"
+      ],
+      "brief": "mpv: minimalist command-line driven video and audio player.",
+      "detailed": "mpv is a free media player with a minimal interface and keyboard controls. It plays most video and audio formats and is configured with scripts and configuration files."
+    },
+    {
+      "id": "potplayer",
+      "name": "PotPlayer",
+      "publisher": "Kakao",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "potplayermini64.exe",
+        "potplayermini.exe"
+      ],
+      "brief": "PotPlayer: feature-rich media player for Windows.",
+      "detailed": "PotPlayer is a Windows media player that supports a wide range of codecs, subtitles and streaming. It offers playback tuning, capture and 3D video options."
+    },
+    {
+      "id": "foobar2000",
+      "name": "foobar2000",
+      "publisher": "Peter Pawlowski",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "foobar2000.exe"
+      ],
+      "brief": "foobar2000: customizable audio player for Windows with library and tagging tools.",
+      "detailed": "foobar2000 is an audio player for Windows. It plays many audio formats and is used to manage a music library, edit tags, convert files and rip CDs."
+    },
+    {
+      "id": "musicbee",
+      "name": "MusicBee",
+      "publisher": "Steven Mayall",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "musicbee.exe"
+      ],
+      "brief": "MusicBee: music manager and player for organizing and playing large libraries.",
+      "detailed": "MusicBee is a music player and library manager for Windows. It is used to organize collections, edit tags, play music with an equalizer and sync to devices."
+    },
+    {
+      "id": "plex",
+      "name": "Plex",
+      "publisher": "Plex",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "plex.exe"
+      ],
+      "brief": "Plex: media app for streaming personal media libraries and free movies and TV.",
+      "detailed": "Plex plays video, music and photos from a Plex Media Server and offers free streaming movies, TV and live channels. It is used to watch personal libraries on any device."
+    },
+    {
+      "id": "kodi",
+      "name": "Kodi",
+      "publisher": "XBMC Foundation",
+      "category": "media",
+      "role": "app",
+      "exe": [
+        "kodi.exe"
+      ],
+      "brief": "Kodi: open-source media center for videos, music, photos and live TV.",
+      "detailed": "Kodi is a free home theater media center. It organizes and plays local and network videos, music and photos and can be extended with add-ons for live TV and streaming."
+    },
+    {
+      "id": "steam",
+      "name": "Steam",
+      "publisher": "Valve",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "steam.exe",
+        "steamwebhelper.exe"
+      ],
+      "brief": "Steam: Valve's PC game store, library and launcher with community features.",
+      "detailed": "Steam is a digital store and launcher for PC games. It is used to buy, install, update and launch games, chat with friends, join communities and use Workshop content."
+    },
+    {
+      "id": "epic-games-launcher",
+      "name": "Epic Games Launcher",
+      "publisher": "Epic Games",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "epicgameslauncher.exe"
+      ],
+      "brief": "Epic Games Launcher: store and launcher for Epic Games Store titles and Unreal Engine.",
+      "detailed": "The Epic Games Launcher sells, installs and launches games from the Epic Games Store. It also manages Unreal Engine versions and Fab marketplace content."
+    },
+    {
+      "id": "battle-net",
+      "name": "Battle.net",
+      "publisher": "Blizzard Entertainment",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "battle.net.exe"
+      ],
+      "brief": "Battle.net: Blizzard launcher for installing and playing Blizzard and Activision games.",
+      "detailed": "Battle.net is the Blizzard desktop launcher. It is used to install, update and launch games such as World of Warcraft, Diablo, Overwatch and Call of Duty and to chat with friends."
+    },
+    {
+      "id": "ea-app",
+      "name": "EA app",
+      "publisher": "Electronic Arts",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "eadesktop.exe",
+        "origin.exe"
+      ],
+      "brief": "EA app: Electronic Arts launcher for buying, installing and playing EA games.",
+      "detailed": "The EA app is the Electronic Arts PC game launcher that replaced Origin. It is used to install, update and launch EA games, use EA Play and connect with friends."
+    },
+    {
+      "id": "ubisoft-connect",
+      "name": "Ubisoft Connect",
+      "publisher": "Ubisoft",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "ubisoftconnect.exe",
+        "upc.exe"
+      ],
+      "brief": "Ubisoft Connect: Ubisoft PC launcher for games, rewards and friends.",
+      "detailed": "Ubisoft Connect is the Ubisoft game launcher for PC. It is used to install and launch Ubisoft games, access Ubisoft Plus, track rewards and chat with friends."
+    },
+    {
+      "id": "gog-galaxy",
+      "name": "GOG Galaxy",
+      "publisher": "GOG",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "galaxyclient.exe"
+      ],
+      "brief": "GOG Galaxy: launcher for GOG games that can also combine libraries from other stores.",
+      "detailed": "GOG Galaxy installs and launches DRM-free games bought on GOG. It can connect other platforms to show a unified game library with friends and achievements."
+    },
+    {
+      "id": "playnite",
+      "name": "Playnite",
+      "publisher": "Playnite",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "playnite.desktopapp.exe",
+        "playnite.fullscreenapp.exe"
+      ],
+      "brief": "Playnite: open-source game library manager that unifies launchers.",
+      "detailed": "Playnite is an open-source video game library manager. It imports games from Steam, Epic, GOG, Xbox and other launchers into one library and launches them."
+    },
+    {
+      "id": "minecraft-launcher",
+      "name": "Minecraft Launcher",
+      "publisher": "Mojang",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "minecraftlauncher.exe"
+      ],
+      "aumid": [
+        "microsoft.4297127d64ec6_8wekyb3d8bbwe"
+      ],
+      "brief": "Minecraft Launcher: launcher for installing and starting Minecraft editions.",
+      "detailed": "The Minecraft Launcher installs, updates and starts Minecraft Java Edition and Bedrock Edition. It is used to manage installations, versions and skins."
+    },
+    {
+      "id": "roblox",
+      "name": "Roblox",
+      "publisher": "Roblox",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "robloxplayerbeta.exe",
+        "robloxplayerlauncher.exe"
+      ],
+      "brief": "Roblox: platform for playing user-created online games and experiences.",
+      "detailed": "Roblox is an online platform where players join games and experiences created by other users. It is used to play, chat with friends and customize an avatar."
+    },
+    {
+      "id": "riot-client",
+      "name": "Riot Client",
+      "publisher": "Riot Games",
+      "category": "gaming",
+      "role": "app",
+      "exe": [
+        "riotclientservices.exe",
+        "riotclientux.exe"
+      ],
+      "brief": "Riot Client: launcher for Riot Games titles like League of Legends and VALORANT.",
+      "detailed": "The Riot Client installs, updates and launches Riot Games titles such as League of Legends, VALORANT and Teamfight Tactics. It manages the Riot account and friends list."
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "publisher": "Notion Labs",
+      "category": "productivity",
+      "role": "app",
+      "exe": [
+        "notion.exe"
+      ],
+      "brief": "Notion: workspace app for notes, documents, wikis, databases and project tracking.",
+      "detailed": "Notion combines notes, documents, wikis and databases in connected pages. Teams and individuals use it for knowledge bases, project and task tracking, meeting notes and planning."
+    },
+    {
+      "id": "obsidian",
+      "name": "Obsidian",
+      "publisher": "Obsidian",
+      "category": "notes",
+      "role": "content",
+      "exe": [
+        "obsidian.exe"
+      ],
+      "brief": "Obsidian: Markdown note-taking app with linked notes, graph view and plugins.",
+      "detailed": "Obsidian is a note-taking and knowledge management app that stores notes as local Markdown files in a vault. It links notes together, shows a graph of connections and is extended with community plugins."
+    },
+    {
+      "id": "evernote",
+      "name": "Evernote",
+      "publisher": "Evernote",
+      "category": "notes",
+      "role": "app",
+      "exe": [
+        "evernote.exe"
+      ],
+      "brief": "Evernote: note-taking app for capturing notes, web clips, tasks and documents.",
+      "detailed": "Evernote organizes notes in notebooks with tags and search. It is used to capture typed notes, web clippings, scanned documents, tasks and reminders and sync them across devices."
+    },
+    {
+      "id": "joplin",
+      "name": "Joplin",
+      "publisher": "Joplin",
+      "category": "notes",
+      "role": "app",
+      "exe": [
+        "joplin.exe"
+      ],
+      "brief": "Joplin: open-source Markdown note-taking and to-do app with end-to-end encrypted sync.",
+      "detailed": "Joplin is an open-source note-taking app that stores notes in Markdown. It organizes notebooks, to-do items and web clippings and syncs them through cloud services with optional encryption."
+    },
+    {
+      "id": "logseq",
+      "name": "Logseq",
+      "publisher": "Logseq",
+      "category": "notes",
+      "role": "app",
+      "exe": [
+        "logseq.exe"
+      ],
+      "brief": "Logseq: outliner for networked notes, journals and knowledge management.",
+      "detailed": "Logseq is a privacy-focused outliner that keeps notes as local Markdown or Org files. It is used for daily journals, linked notes, task management and PDF annotation."
+    },
+    {
+      "id": "todoist",
+      "name": "Todoist",
+      "publisher": "Doist",
+      "category": "task-management",
+      "role": "app",
+      "exe": [
+        "todoist.exe"
+      ],
+      "brief": "Todoist: task manager for to-do lists, projects, due dates and reminders.",
+      "detailed": "Todoist organizes tasks into projects with due dates, priorities, labels and recurring schedules. It is used for personal and team to-do lists and planning."
+    },
+    {
+      "id": "ticktick",
+      "name": "TickTick",
+      "publisher": "TickTick",
+      "category": "task-management",
+      "role": "app",
+      "exe": [
+        "ticktick.exe"
+      ],
+      "brief": "TickTick: to-do list and planner with calendar, habits and focus timer.",
+      "detailed": "TickTick manages tasks and lists with reminders, priorities and a calendar view. It also tracks habits and includes a Pomodoro focus timer."
+    },
+    {
+      "id": "clickup",
+      "name": "ClickUp",
+      "publisher": "ClickUp",
+      "category": "task-management",
+      "role": "app",
+      "exe": [
+        "clickup.exe"
+      ],
+      "brief": "ClickUp: project management app for tasks, docs, goals and team workflows.",
+      "detailed": "ClickUp is a work management platform for tasks, projects, documents and goals. Teams use it to plan work with lists, boards, Gantt charts and dashboards."
+    },
+    {
+      "id": "asana",
+      "name": "Asana",
+      "publisher": "Asana",
+      "category": "task-management",
+      "role": "app",
+      "exe": [
+        "asana.exe"
+      ],
+      "brief": "Asana: work management app for team projects, tasks and timelines.",
+      "detailed": "Asana helps teams plan and track work. It is used to organize projects into tasks with assignees, due dates, boards, timelines and reporting."
+    },
+    {
+      "id": "trello",
+      "name": "Trello",
+      "publisher": "Atlassian",
+      "category": "task-management",
+      "role": "app",
+      "exe": [
+        "trello.exe"
+      ],
+      "brief": "Trello: Kanban board app for organizing tasks with lists and cards.",
+      "detailed": "Trello organizes work on boards with lists and cards. It is used to track tasks and projects, assign members, add checklists and due dates and automate workflows."
+    },
+    {
+      "id": "miro",
+      "name": "Miro",
+      "publisher": "Miro",
+      "category": "productivity",
+      "role": "app",
+      "exe": [
+        "miro.exe"
+      ],
+      "brief": "Miro: online whiteboard for brainstorming, diagrams and team workshops.",
+      "detailed": "Miro is a collaborative online whiteboard. Teams use it for brainstorming, workshops, diagrams, user story maps and planning with sticky notes and templates."
+    },
+    {
+      "id": "grammarly",
+      "name": "Grammarly",
+      "publisher": "Grammarly",
+      "category": "productivity",
+      "role": "app",
+      "exe": [
+        "grammarly.desktop.exe"
+      ],
+      "brief": "Grammarly: writing assistant for grammar, spelling, clarity and tone suggestions.",
+      "detailed": "Grammarly checks writing in apps and websites for grammar, spelling, punctuation and clarity. It suggests rewrites, adjusts tone and offers AI writing help."
+    },
+    {
+      "id": "deepl",
+      "name": "DeepL",
+      "publisher": "DeepL",
+      "category": "productivity",
+      "role": "app",
+      "exe": [
+        "deepl.exe"
+      ],
+      "brief": "DeepL: AI translation app for text and documents across many languages.",
+      "detailed": "DeepL translates text and documents between many languages. It is used to translate selected text from any app, translate files and refine wording with DeepL Write."
+    },
+    {
+      "id": "calibre",
+      "name": "calibre",
+      "publisher": "Kovid Goyal",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "calibre.exe",
+        "ebook-viewer.exe",
+        "ebook-edit.exe"
+      ],
+      "brief": "calibre: e-book manager for organizing, converting, reading and editing e-books.",
+      "detailed": "calibre manages e-book libraries. It is used to organize books and metadata, convert between formats, read e-books in its viewer, edit EPUB files and send books to e-readers."
+    },
+    {
+      "id": "kindle",
+      "name": "Kindle",
+      "publisher": "Amazon",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "kindle.exe"
+      ],
+      "brief": "Amazon Kindle for PC: app for reading Kindle e-books with notes and highlights.",
+      "detailed": "Kindle for PC reads e-books bought from the Kindle store. It is used to browse the library, read books, add highlights, notes and bookmarks and sync the reading position."
+    },
+    {
+      "id": "zotero",
+      "name": "Zotero",
+      "publisher": "Corporation for Digital Scholarship",
+      "category": "education",
+      "role": "app",
+      "exe": [
+        "zotero.exe"
+      ],
+      "brief": "Zotero: reference manager for collecting, organizing and citing research sources.",
+      "detailed": "Zotero collects and organizes research sources such as articles, books and web pages. It is used to annotate PDFs, manage libraries and insert citations and bibliographies into documents."
+    },
+    {
+      "id": "mendeley",
+      "name": "Mendeley Desktop",
+      "publisher": "Elsevier",
+      "category": "education",
+      "role": "app",
+      "exe": [
+        "mendeleydesktop.exe"
+      ],
+      "brief": "Mendeley: reference manager for organizing research papers and citations.",
+      "detailed": "Mendeley organizes research papers and references in a personal library. It is used to read and annotate PDFs and to cite sources in documents."
+    },
+    {
+      "id": "libreoffice",
+      "name": "LibreOffice Start Center",
+      "publisher": "The Document Foundation",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "soffice.exe"
+      ],
+      "brief": "LibreOffice: free office suite start center for documents, spreadsheets, presentations and drawings.",
+      "detailed": "LibreOffice is a free and open-source office suite. Its Start Center opens recent files and creates text documents, spreadsheets, presentations, drawings and databases."
+    },
+    {
+      "id": "libreoffice-writer",
+      "name": "LibreOffice Writer",
+      "publisher": "The Document Foundation",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "swriter.exe"
+      ],
+      "brief": "LibreOffice Writer: free word processor for documents, letters and reports.",
+      "detailed": "LibreOffice Writer is the word processor in LibreOffice. It edits OpenDocument and Word documents with styles, tables, images and track changes and exports to PDF."
+    },
+    {
+      "id": "libreoffice-calc",
+      "name": "LibreOffice Calc",
+      "publisher": "The Document Foundation",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "scalc.exe"
+      ],
+      "brief": "LibreOffice Calc: free spreadsheet app for calculations, charts and data analysis.",
+      "detailed": "LibreOffice Calc is the spreadsheet app in LibreOffice. It works with OpenDocument and Excel spreadsheets and is used for formulas, charts, pivot tables and data analysis."
+    },
+    {
+      "id": "libreoffice-impress",
+      "name": "LibreOffice Impress",
+      "publisher": "The Document Foundation",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "simpress.exe"
+      ],
+      "brief": "LibreOffice Impress: free presentation app for creating and showing slide decks.",
+      "detailed": "LibreOffice Impress is the presentation app in LibreOffice. It creates and presents slide shows and opens and saves OpenDocument and PowerPoint files."
+    },
+    {
+      "id": "libreoffice-draw",
+      "name": "LibreOffice Draw",
+      "publisher": "The Document Foundation",
+      "category": "design",
+      "role": "content",
+      "exe": [
+        "sdraw.exe"
+      ],
+      "brief": "LibreOffice Draw: drawing and diagram app that can also edit PDF files.",
+      "detailed": "LibreOffice Draw creates diagrams, flowcharts, drawings and simple layouts. It is also used to open and make basic edits to PDF files."
+    },
+    {
+      "id": "libreoffice-base",
+      "name": "LibreOffice Base",
+      "publisher": "The Document Foundation",
+      "category": "database",
+      "role": "content",
+      "exe": [
+        "sbase.exe"
+      ],
+      "brief": "LibreOffice Base: database front end for tables, queries, forms and reports.",
+      "detailed": "LibreOffice Base is the database app in LibreOffice. It creates embedded databases or connects to external ones and is used to design tables, queries, forms and reports."
+    },
+    {
+      "id": "wps-office",
+      "name": "WPS Office",
+      "publisher": "Kingsoft",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "wps.exe",
+        "et.exe",
+        "wpp.exe"
+      ],
+      "brief": "WPS Office: office suite for documents, spreadsheets, presentations and PDFs.",
+      "detailed": "WPS Office is an office suite with Writer, Spreadsheets, Presentation and PDF tools. It opens and edits Microsoft Office formats and offers templates and cloud storage."
+    },
+    {
+      "id": "onlyoffice",
+      "name": "ONLYOFFICE Desktop Editors",
+      "publisher": "Ascensio System",
+      "category": "office",
+      "role": "content",
+      "exe": [
+        "desktopeditors.exe"
+      ],
+      "brief": "ONLYOFFICE Desktop Editors: free office suite for documents, spreadsheets, presentations and PDFs.",
+      "detailed": "ONLYOFFICE Desktop Editors edits text documents, spreadsheets, presentations, forms and PDFs in one tabbed app. It is compatible with Microsoft Office formats and can connect to cloud collaboration platforms."
+    },
+    {
+      "id": "foxit-pdf-reader",
+      "name": "Foxit PDF Reader",
+      "publisher": "Foxit",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "foxitpdfreader.exe"
+      ],
+      "brief": "Foxit PDF Reader: PDF viewer for reading, annotating, filling and signing PDFs.",
+      "detailed": "Foxit PDF Reader opens and prints PDF documents. It is used to read, comment on and highlight PDFs and to fill and sign forms."
+    },
+    {
+      "id": "foxit-pdf-editor",
+      "name": "Foxit PDF Editor",
+      "publisher": "Foxit",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "foxitpdfeditor.exe",
+        "foxitphantompdf.exe"
+      ],
+      "brief": "Foxit PDF Editor: PDF editor for creating, editing, converting and securing PDF files.",
+      "detailed": "Foxit PDF Editor creates and edits PDF documents. It is used to change text and images, organize pages, convert files, run OCR and protect and sign documents."
+    },
+    {
+      "id": "sumatrapdf",
+      "name": "SumatraPDF",
+      "publisher": "Krzysztof Kowalczyk",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "sumatrapdf.exe"
+      ],
+      "brief": "SumatraPDF: reader for PDF, EPUB, XPS, DjVu and comic book files.",
+      "detailed": "SumatraPDF is a compact document viewer for Windows. It opens PDF, EPUB, MOBI, XPS, DjVu and comic book files for reading and printing."
+    },
+    {
+      "id": "pdf-xchange-editor",
+      "name": "PDF-XChange Editor",
+      "publisher": "PDF-XChange",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "pdfxedit.exe"
+      ],
+      "brief": "PDF-XChange Editor: PDF viewer and editor with annotation and OCR tools.",
+      "detailed": "PDF-XChange Editor views, annotates and edits PDF files. It is used to add comments and markups, fill forms, edit text and run OCR on scanned pages."
+    },
+    {
+      "id": "nitro-pdf",
+      "name": "Nitro PDF Pro",
+      "publisher": "Nitro Software",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "nitropdf.exe"
+      ],
+      "brief": "Nitro PDF Pro: PDF editor for creating, converting, editing and signing documents.",
+      "detailed": "Nitro PDF Pro creates, edits and converts PDF files. It is used to turn PDFs into Office documents, combine files, edit content and collect electronic signatures."
+    },
+    {
+      "id": "okular",
+      "name": "Okular",
+      "publisher": "KDE",
+      "category": "reading",
+      "role": "content",
+      "exe": [
+        "okular.exe"
+      ],
+      "brief": "Okular: KDE document viewer for PDF, EPUB and other formats with annotations.",
+      "detailed": "Okular is a universal document viewer from KDE. It opens PDF, EPUB, comic books and images and is used to read, annotate and review documents."
+    },
+    {
+      "id": "dropbox",
+      "name": "Dropbox",
+      "publisher": "Dropbox",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "dropbox.exe"
+      ],
+      "brief": "Dropbox: cloud storage and file sync app for backing up and sharing files.",
+      "detailed": "Dropbox syncs files and folders between the PC and Dropbox cloud storage. It is used to back up files, share folders and links and collaborate on documents."
+    },
+    {
+      "id": "google-drive",
+      "name": "Google Drive",
+      "publisher": "Google",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "googledrivefs.exe"
+      ],
+      "brief": "Google Drive for desktop: sync client that mounts Google Drive files on Windows.",
+      "detailed": "Google Drive for desktop streams or mirrors files from Google Drive to a drive letter on Windows. It is used to access, back up and share cloud files from File Explorer."
+    },
+    {
+      "id": "box-drive",
+      "name": "Box Drive",
+      "publisher": "Box",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "box.exe"
+      ],
+      "brief": "Box Drive: desktop client for accessing and editing Box cloud files from File Explorer.",
+      "detailed": "Box Drive shows Box cloud content in File Explorer without downloading everything. It is used to open, edit, save and share files stored in Box."
+    },
+    {
+      "id": "icloud",
+      "name": "iCloud for Windows",
+      "publisher": "Apple",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "icloudhome.exe",
+        "iclouddrive.exe"
+      ],
+      "aumid": [
+        "appleinc.icloud_nzyj5cx40ttqa"
+      ],
+      "brief": "iCloud for Windows: Apple app for syncing iCloud Drive, iCloud Photos, calendars and bookmarks to a PC.",
+      "detailed": "iCloud for Windows connects a PC to an Apple account. It syncs iCloud Drive files and iCloud Photos, and keeps contacts, calendars and bookmarks up to date."
+    },
+    {
+      "id": "mega",
+      "name": "MEGA",
+      "publisher": "MEGA",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "megasync.exe"
+      ],
+      "brief": "MEGA desktop app: encrypted cloud storage sync and backup client.",
+      "detailed": "The MEGA desktop app syncs and backs up local folders to MEGA end-to-end encrypted cloud storage. It is also used for transfers and sharing links."
+    },
+    {
+      "id": "pcloud",
+      "name": "pCloud Drive",
+      "publisher": "pCloud",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "pcloud.exe"
+      ],
+      "brief": "pCloud Drive: cloud storage client that adds a virtual drive to Windows.",
+      "detailed": "pCloud Drive mounts pCloud storage as a virtual drive. It is used to access, sync, back up and share files stored in pCloud."
+    },
+    {
+      "id": "nextcloud",
+      "name": "Nextcloud",
+      "publisher": "Nextcloud",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "nextcloud.exe"
+      ],
+      "brief": "Nextcloud desktop client: syncs files with a self-hosted or provider Nextcloud server.",
+      "detailed": "The Nextcloud desktop client synchronizes folders with a Nextcloud server. It is used to access files on demand, share them and keep them in sync across devices."
+    },
+    {
+      "id": "syncthing",
+      "name": "Syncthing",
+      "publisher": "Syncthing Foundation",
+      "category": "cloud-storage",
+      "role": "app",
+      "exe": [
+        "syncthing.exe",
+        "synctrayzor.exe"
+      ],
+      "brief": "Syncthing: open-source continuous file synchronization between devices.",
+      "detailed": "Syncthing synchronizes folders directly between devices without a central server. It is configured through a web interface and keeps files in sync over the local network or internet."
+    },
+    {
+      "id": "teamviewer",
+      "name": "TeamViewer",
+      "publisher": "TeamViewer",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "teamviewer.exe"
+      ],
+      "brief": "TeamViewer: remote access and support app for controlling computers over the internet.",
+      "detailed": "TeamViewer connects to and controls remote computers and devices. It is used for remote support, accessing unattended machines, file transfer and online meetings."
+    },
+    {
+      "id": "anydesk",
+      "name": "AnyDesk",
+      "publisher": "AnyDesk Software",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "anydesk.exe"
+      ],
+      "brief": "AnyDesk: remote desktop app for accessing and supporting computers remotely.",
+      "detailed": "AnyDesk provides remote desktop connections. It is used for remote support, unattended access, file transfer and session recording."
+    },
+    {
+      "id": "parsec",
+      "name": "Parsec",
+      "publisher": "Parsec Cloud",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "parsecd.exe"
+      ],
+      "brief": "Parsec: low-latency remote desktop app for gaming and creative work.",
+      "detailed": "Parsec streams a remote computer's desktop with low latency and high frame rates. It is used for remote game sessions with friends and for remote access to workstations."
+    },
+    {
+      "id": "rustdesk",
+      "name": "RustDesk",
+      "publisher": "RustDesk",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "rustdesk.exe"
+      ],
+      "brief": "RustDesk: open-source remote desktop app with optional self-hosted servers.",
+      "detailed": "RustDesk is an open-source remote desktop application. It is used for remote control and support, file transfer and connections through public or self-hosted relay servers."
+    },
+    {
+      "id": "citrix-workspace",
+      "name": "Citrix Workspace",
+      "publisher": "Citrix",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "selfservice.exe",
+        "wfica32.exe",
+        "cdviewer.exe"
+      ],
+      "brief": "Citrix Workspace app: client for accessing virtual apps and desktops delivered by Citrix.",
+      "detailed": "Citrix Workspace app connects to virtual applications and desktops published by an organization through Citrix. It is used to launch remote apps and desktops and access workspace resources."
+    },
+    {
+      "id": "vmware-horizon-client",
+      "name": "Horizon Client",
+      "publisher": "Omnissa",
+      "category": "remote-access",
+      "role": "app",
+      "exe": [
+        "vmware-view.exe",
+        "vmware-remotemks.exe"
+      ],
+      "brief": "Horizon Client: client for connecting to Horizon virtual desktops and published apps.",
+      "detailed": "Horizon Client, formerly VMware Horizon, connects to virtual desktops and published applications hosted by an organization. It is used to open remote desktops with device redirection and multiple monitors."
+    },
+    {
+      "id": "cisco-secure-client",
+      "name": "Cisco Secure Client",
+      "publisher": "Cisco",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "csc_ui.exe",
+        "vpnui.exe"
+      ],
+      "brief": "Cisco Secure Client: VPN and endpoint security client formerly called AnyConnect.",
+      "detailed": "Cisco Secure Client, formerly AnyConnect, establishes VPN connections to corporate networks. It also provides modules for network access, posture checks and web security."
+    },
+    {
+      "id": "globalprotect",
+      "name": "GlobalProtect",
+      "publisher": "Palo Alto Networks",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "pangpa.exe",
+        "gpvpnapp.exe"
+      ],
+      "aumid": [
+        "paloaltonetworks.globalprotect_rn9aeerfb38dg"
+      ],
+      "brief": "GlobalProtect: Palo Alto Networks VPN client for secure access to corporate networks.",
+      "detailed": "GlobalProtect connects a device to an organization's network through Palo Alto Networks firewalls. It is used for remote access VPN and to enforce security policies off the corporate network."
+    },
+    {
+      "id": "forticlient",
+      "name": "FortiClient",
+      "publisher": "Fortinet",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "forticlient.exe"
+      ],
+      "brief": "FortiClient: Fortinet endpoint client for VPN, security and zero trust access.",
+      "detailed": "FortiClient is the Fortinet endpoint agent. It provides SSL and IPsec VPN connections, malware protection, web filtering and zero trust network access."
+    },
+    {
+      "id": "openvpn-gui",
+      "name": "OpenVPN GUI",
+      "publisher": "OpenVPN",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "openvpn-gui.exe"
+      ],
+      "brief": "OpenVPN GUI: Windows tray app for managing OpenVPN connection profiles.",
+      "detailed": "OpenVPN GUI is the Windows front end for the open-source OpenVPN client. It imports configuration profiles and connects or disconnects VPN tunnels from the system tray."
+    },
+    {
+      "id": "wireguard",
+      "name": "WireGuard",
+      "publisher": "WireGuard",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "wireguard.exe"
+      ],
+      "brief": "WireGuard: VPN client for creating and managing WireGuard tunnels.",
+      "detailed": "WireGuard for Windows manages tunnels for the WireGuard VPN protocol. It is used to import tunnel configurations, activate connections and view logs."
+    },
+    {
+      "id": "nordvpn",
+      "name": "NordVPN",
+      "publisher": "Nord Security",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "nordvpn.exe"
+      ],
+      "brief": "NordVPN: consumer VPN app for encrypting traffic and changing virtual location.",
+      "detailed": "NordVPN connects to VPN servers in many countries. It is used to encrypt internet traffic, change the apparent location and block ads and trackers."
+    },
+    {
+      "id": "expressvpn",
+      "name": "ExpressVPN",
+      "publisher": "ExpressVPN",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "expressvpn.exe"
+      ],
+      "brief": "ExpressVPN: consumer VPN app for private browsing through worldwide servers.",
+      "detailed": "ExpressVPN connects to VPN servers in many countries. It encrypts internet traffic and is used for privacy on public networks and accessing content by region."
+    },
+    {
+      "id": "proton-vpn",
+      "name": "Proton VPN",
+      "publisher": "Proton",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "protonvpn.exe"
+      ],
+      "brief": "Proton VPN: privacy-focused VPN app from Proton.",
+      "detailed": "Proton VPN encrypts internet traffic through Proton servers. It offers Secure Core routing, a kill switch, split tunneling and ad and malware blocking."
+    },
+    {
+      "id": "tailscale",
+      "name": "Tailscale",
+      "publisher": "Tailscale",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "tailscale-ipn.exe"
+      ],
+      "brief": "Tailscale: mesh VPN that connects devices into a private network using WireGuard.",
+      "detailed": "Tailscale creates a private network between devices using WireGuard. It is used to reach home and work machines, servers and services securely without opening ports."
+    },
+    {
+      "id": "vmware-workstation",
+      "name": "VMware Workstation",
+      "publisher": "Broadcom",
+      "category": "virtualization",
+      "role": "app",
+      "exe": [
+        "vmware.exe",
+        "vmplayer.exe"
+      ],
+      "brief": "VMware Workstation: desktop hypervisor for running multiple virtual machines.",
+      "detailed": "VMware Workstation runs virtual machines with other operating systems on a Windows PC. It is used for development, testing and labs with snapshots, virtual networking and cloning."
+    },
+    {
+      "id": "virtualbox",
+      "name": "Oracle VirtualBox",
+      "publisher": "Oracle",
+      "category": "virtualization",
+      "role": "app",
+      "exe": [
+        "virtualbox.exe",
+        "virtualboxvm.exe"
+      ],
+      "brief": "VirtualBox: open-source virtualization app for running guest operating systems.",
+      "detailed": "Oracle VirtualBox creates and runs virtual machines for Windows, Linux and other operating systems. It is used for testing, development and running older software, with snapshots and shared folders."
+    },
+    {
+      "id": "7-zip",
+      "name": "7-Zip",
+      "publisher": "Igor Pavlov",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "7zfm.exe",
+        "7zg.exe"
+      ],
+      "brief": "7-Zip: free file archiver for creating and extracting 7z, ZIP and other archives.",
+      "detailed": "7-Zip compresses and extracts archives in 7z, ZIP, RAR, TAR and many other formats. It is used from its file manager or the File Explorer context menu and supports encryption."
+    },
+    {
+      "id": "winrar",
+      "name": "WinRAR",
+      "publisher": "win.rar",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "winrar.exe"
+      ],
+      "brief": "WinRAR: archive manager for creating and extracting RAR, ZIP and other archives.",
+      "detailed": "WinRAR compresses files into RAR and ZIP archives and extracts many other formats. It supports encryption, multi-volume archives and recovery records."
+    },
+    {
+      "id": "peazip",
+      "name": "PeaZip",
+      "publisher": "Giorgio Tani",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "peazip.exe"
+      ],
+      "brief": "PeaZip: free open-source archive manager supporting many formats.",
+      "detailed": "PeaZip is a free archiver that creates and extracts 7z, ZIP, TAR and many other formats. It also provides encryption, file splitting and secure deletion."
+    },
+    {
+      "id": "everything",
+      "name": "Everything",
+      "publisher": "voidtools",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "everything.exe",
+        "everything64.exe"
+      ],
+      "brief": "Everything: file name search tool that finds files and folders on NTFS drives as text is typed.",
+      "detailed": "Everything indexes file and folder names on NTFS drives and finds matches as text is typed. It supports wildcards, regular expressions, filters and bookmarks."
+    },
+    {
+      "id": "total-commander",
+      "name": "Total Commander",
+      "publisher": "Ghisler Software",
+      "category": "file-management",
+      "role": "app",
+      "exe": [
+        "totalcmd64.exe",
+        "totalcmd.exe"
+      ],
+      "brief": "Total Commander: two-pane file manager for Windows with FTP and archive support.",
+      "detailed": "Total Commander is a dual-pane file manager. It is used to copy, move and compare files, handle archives, connect to FTP servers and rename files in bulk."
+    },
+    {
+      "id": "directory-opus",
+      "name": "Directory Opus",
+      "publisher": "GPSoftware",
+      "category": "file-management",
+      "role": "app",
+      "exe": [
+        "dopus.exe"
+      ],
+      "brief": "Directory Opus: configurable file manager and File Explorer replacement.",
+      "detailed": "Directory Opus is a configurable file manager for Windows. It offers dual panes, tabs, advanced search, batch renaming, scripting and archive handling."
+    },
+    {
+      "id": "files-app",
+      "name": "Files",
+      "publisher": "Files Community",
+      "category": "file-management",
+      "role": "app",
+      "exe": [],
+      "aumid": [
+        "49306atecsolution.filesuwp_et10x9a9vyk8t"
+      ],
+      "brief": "Files: modern open-source file manager for Windows with tabs and dual panes.",
+      "detailed": "Files is an open-source file manager for Windows. It provides tabs, dual panes, tags, Git integration and previews for browsing and organizing files."
+    },
+    {
+      "id": "onecommander",
+      "name": "OneCommander",
+      "publisher": "Milos Paripovic",
+      "category": "file-management",
+      "role": "app",
+      "exe": [
+        "onecommander.exe"
+      ],
+      "brief": "OneCommander: file manager with column browsing, tabs and dual panes.",
+      "detailed": "OneCommander is a file manager for Windows with Miller column navigation, tabs and dual panes. It is used to browse, preview, tag and organize files."
+    },
+    {
+      "id": "windirstat",
+      "name": "WinDirStat",
+      "publisher": "WinDirStat",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "windirstat.exe"
+      ],
+      "brief": "WinDirStat: disk usage viewer that shows which files and folders use space.",
+      "detailed": "WinDirStat scans drives and shows disk usage as a folder tree, a file type list and a treemap. It is used to find large files and folders and free space."
+    },
+    {
+      "id": "wiztree",
+      "name": "WizTree",
+      "publisher": "Antibody Software",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "wiztree64.exe",
+        "wiztree.exe"
+      ],
+      "brief": "WizTree: disk space analyzer with a treemap of files and folders.",
+      "detailed": "WizTree reads the drive file table to show which files and folders use the most space. It displays results as a tree and treemap and finds large files."
+    },
+    {
+      "id": "treesize",
+      "name": "TreeSize",
+      "publisher": "JAM Software",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "treesizefree.exe",
+        "treesize.exe"
+      ],
+      "brief": "TreeSize: disk space manager that shows folder sizes and large files.",
+      "detailed": "TreeSize scans drives and shows the size of folders and files in a tree with charts. It is used to find what fills a disk and clean up storage."
+    },
+    {
+      "id": "ccleaner",
+      "name": "CCleaner",
+      "publisher": "Gen Digital",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "ccleaner64.exe",
+        "ccleaner.exe"
+      ],
+      "brief": "CCleaner: PC cleanup utility for temporary files, startup items and apps.",
+      "detailed": "CCleaner removes temporary files, browser caches and other unneeded data. It also manages startup programs, uninstalls apps and updates drivers and software."
+    },
+    {
+      "id": "revo-uninstaller",
+      "name": "Revo Uninstaller",
+      "publisher": "VS Revo Group",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "revouninpro.exe",
+        "revounin.exe"
+      ],
+      "brief": "Revo Uninstaller: tool for removing programs along with leftover files and registry entries.",
+      "detailed": "Revo Uninstaller removes installed programs and then scans for leftover files, folders and registry entries. It also cleans browser data and manages startup items."
+    },
+    {
+      "id": "ditto",
+      "name": "Ditto",
+      "publisher": "Ditto",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "ditto.exe"
+      ],
+      "brief": "Ditto: clipboard manager that keeps a searchable history of copied items.",
+      "detailed": "Ditto extends the Windows clipboard by saving copied text, images and files. It is used to search and paste earlier clipboard entries and sync them between computers."
+    },
+    {
+      "id": "autohotkey",
+      "name": "AutoHotkey",
+      "publisher": "AutoHotkey",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "autohotkey64.exe",
+        "autohotkey32.exe",
+        "autohotkey.exe",
+        "autohotkeyu64.exe",
+        "autohotkeyux.exe"
+      ],
+      "brief": "AutoHotkey: scripting language for Windows hotkeys, text expansion and automation.",
+      "detailed": "AutoHotkey runs scripts that define hotkeys, hotstrings and automated actions on Windows. It is used for text expansion, remapping keys, automating repetitive tasks and building small tools."
+    },
+    {
+      "id": "rainmeter",
+      "name": "Rainmeter",
+      "publisher": "Rainmeter",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "rainmeter.exe"
+      ],
+      "brief": "Rainmeter: desktop customization tool for widgets and skins.",
+      "detailed": "Rainmeter displays customizable skins on the Windows desktop. It shows widgets for system resources, weather, music, clocks and launchers."
+    },
+    {
+      "id": "flux",
+      "name": "f.lux",
+      "publisher": "f.lux Software",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "flux.exe"
+      ],
+      "brief": "f.lux: utility that warms screen color temperature after sunset.",
+      "detailed": "f.lux adjusts the display color temperature according to the time of day. It makes the screen warmer at night to reduce blue light."
+    },
+    {
+      "id": "malwarebytes",
+      "name": "Malwarebytes",
+      "publisher": "Malwarebytes",
+      "category": "security",
+      "role": "app",
+      "exe": [
+        "malwarebytes.exe",
+        "mbam.exe"
+      ],
+      "brief": "Malwarebytes: anti-malware app for scanning, removing and blocking threats.",
+      "detailed": "Malwarebytes scans for and removes malware, adware and potentially unwanted programs. It also provides real-time protection against malicious websites and ransomware."
+    },
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "publisher": "OpenAI",
+      "category": "ai",
+      "role": "app",
+      "exe": [
+        "chatgpt.exe"
+      ],
+      "brief": "ChatGPT: OpenAI desktop app for AI chat, writing help, coding and image generation.",
+      "detailed": "The ChatGPT desktop app provides OpenAI's AI assistant on Windows. It answers questions, drafts and edits text, helps with code, analyzes files and images and supports voice conversations."
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "publisher": "Anthropic",
+      "category": "ai",
+      "role": "app",
+      "exe": [
+        "claude.exe"
+      ],
+      "aumid": [
+        "claude_pzs8sxrjxfjjc"
+      ],
+      "brief": "Claude: Anthropic desktop app for AI chat, writing, analysis and coding help.",
+      "detailed": "The Claude desktop app provides Anthropic's AI assistant on Windows. It is used for conversations, writing and editing, analyzing documents and images and coding, and can connect to local tools."
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "publisher": "Perplexity AI",
+      "category": "ai",
+      "role": "app",
+      "exe": [
+        "perplexity.exe"
+      ],
+      "brief": "Perplexity: AI answer engine app that searches the web and cites sources.",
+      "detailed": "Perplexity answers questions by searching the web and summarizing results with citations. It is used for research, follow-up questions and exploring topics."
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "publisher": "Ollama",
+      "category": "ai",
+      "role": "app",
+      "exe": [
+        "ollama app.exe",
+        "ollama.exe"
+      ],
+      "brief": "Ollama: tool for downloading and running large language models locally.",
+      "detailed": "Ollama downloads and runs open large language models on the local machine. It provides a chat window, a command-line interface and a local API used by other apps."
+    },
+    {
+      "id": "lm-studio",
+      "name": "LM Studio",
+      "publisher": "Element Labs",
+      "category": "ai",
+      "role": "app",
+      "exe": [
+        "lm studio.exe"
+      ],
+      "aumid": [
+        "ai.elementlabs.lmstudio"
+      ],
+      "brief": "LM Studio: desktop app for discovering, downloading and chatting with local language models.",
+      "detailed": "LM Studio finds and downloads open language models and runs them on the local machine. It provides a chat interface, document chat and a local server compatible with the OpenAI API."
+    },
+    {
+      "id": "nvidia-control-panel",
+      "name": "NVIDIA Control Panel",
+      "publisher": "NVIDIA",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "nvcplui.exe"
+      ],
+      "brief": "NVIDIA Control Panel: settings app for NVIDIA graphics, displays and 3D options.",
+      "detailed": "NVIDIA Control Panel configures NVIDIA graphics cards. It is used to set display resolution and color, multiple monitors, G-SYNC and per-program 3D settings."
+    },
+    {
+      "id": "nvidia-app",
+      "name": "NVIDIA app",
+      "publisher": "NVIDIA",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "nvidia app.exe"
+      ],
+      "brief": "NVIDIA app: app for GeForce driver updates, game and graphics settings, and gameplay recording.",
+      "detailed": "The NVIDIA app manages NVIDIA graphics drivers and settings. It is used to install driver updates, optimize game settings, adjust display and 3D options and capture gameplay with the in-game overlay."
+    },
+    {
+      "id": "geforce-experience",
+      "name": "GeForce Experience",
+      "publisher": "NVIDIA",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "nvidia geforce experience.exe"
+      ],
+      "brief": "GeForce Experience: legacy NVIDIA app for driver updates, game optimization and gameplay capture.",
+      "detailed": "GeForce Experience is the earlier NVIDIA companion app for GeForce graphics cards. It updates drivers, optimizes game settings and records gameplay with the in-game overlay, and has been replaced by the NVIDIA app."
+    },
+    {
+      "id": "amd-software",
+      "name": "AMD Software: Adrenalin Edition",
+      "publisher": "AMD",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "radeonsoftware.exe"
+      ],
+      "brief": "AMD Software Adrenalin: driver app for Radeon graphics settings, updates and game recording.",
+      "detailed": "AMD Software Adrenalin Edition manages Radeon graphics drivers. It is used to update drivers, tune graphics and display settings, monitor performance and record gameplay."
+    },
+    {
+      "id": "intel-graphics-command-center",
+      "name": "Intel Graphics Command Center",
+      "publisher": "Intel",
+      "category": "system",
+      "role": "app",
+      "exe": [
+        "igcc.exe"
+      ],
+      "aumid": [
+        "appup.intelgraphicsexperience_8j3eq9eme6ctt"
+      ],
+      "brief": "Intel Graphics Command Center: settings app for Intel integrated graphics and displays.",
+      "detailed": "Intel Graphics Command Center configures Intel graphics. It is used to adjust display, color and video settings and optimize game settings."
+    },
+    {
+      "id": "logi-options-plus",
+      "name": "Logi Options+",
+      "publisher": "Logitech",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "logioptionsplus.exe"
+      ],
+      "brief": "Logi Options+: Logitech app for customizing mice, keyboards and their buttons.",
+      "detailed": "Logi Options+ configures Logitech mice and keyboards. It is used to assign buttons and gestures, set app-specific shortcuts, adjust pointer settings and update firmware."
+    },
+    {
+      "id": "logi-tune",
+      "name": "Logi Tune",
+      "publisher": "Logitech",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "logitune.exe"
+      ],
+      "brief": "Logi Tune: Logitech app for webcam, headset and meeting device settings.",
+      "detailed": "Logi Tune manages Logitech headsets and webcams. It is used to adjust camera image and audio settings, update firmware and join upcoming calendar meetings."
+    },
+    {
+      "id": "razer-synapse",
+      "name": "Razer Synapse",
+      "publisher": "Razer",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "razerappengine.exe"
+      ],
+      "brief": "Razer Synapse: app for configuring Razer peripherals, macros and lighting.",
+      "detailed": "Razer Synapse configures Razer mice, keyboards, headsets and other devices. It is used to remap buttons, record macros, sync Chroma lighting and save profiles."
+    },
+    {
+      "id": "corsair-icue",
+      "name": "Corsair iCUE",
+      "publisher": "Corsair",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "icue.exe"
+      ],
+      "brief": "Corsair iCUE: app for controlling Corsair peripherals, RGB lighting, fans and cooling.",
+      "detailed": "Corsair iCUE manages Corsair keyboards, mice, headsets and PC components. It is used to set RGB lighting, program macros, control fan speeds and monitor temperatures."
+    },
+    {
+      "id": "rufus",
+      "name": "Rufus",
+      "publisher": "Pete Batard",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "rufus.exe"
+      ],
+      "brief": "Rufus: utility for creating bootable USB drives from ISO images.",
+      "detailed": "Rufus formats USB flash drives and writes bootable ISO images to them. It is used to create Windows and Linux installation media and rescue drives."
+    },
+    {
+      "id": "balena-etcher",
+      "name": "balenaEtcher",
+      "publisher": "Balena",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "balenaetcher.exe"
+      ],
+      "brief": "balenaEtcher: tool for flashing OS images to SD cards and USB drives.",
+      "detailed": "balenaEtcher writes operating system images to SD cards and USB drives and validates the result. It is used to create boot media for Raspberry Pi, Linux and other systems."
+    },
+    {
+      "id": "crystaldiskinfo",
+      "name": "CrystalDiskInfo",
+      "publisher": "Crystal Dew World",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "diskinfo64.exe",
+        "diskinfo32.exe"
+      ],
+      "brief": "CrystalDiskInfo: disk health utility that reads SMART data and drive temperatures.",
+      "detailed": "CrystalDiskInfo monitors the health of hard drives and solid-state drives. It shows SMART attributes, temperature, power-on hours and warnings about failing drives."
+    },
+    {
+      "id": "cpu-z",
+      "name": "CPU-Z",
+      "publisher": "CPUID",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "cpuz.exe",
+        "cpuz_x64.exe",
+        "cpuz_x32.exe"
+      ],
+      "brief": "CPU-Z: system information tool for processor, memory and motherboard details.",
+      "detailed": "CPU-Z identifies the processor, motherboard, memory and graphics in a PC. It shows clock speeds, cache and memory timings and includes a simple CPU benchmark."
+    },
+    {
+      "id": "hwinfo",
+      "name": "HWiNFO",
+      "publisher": "Martin Malik",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "hwinfo64.exe",
+        "hwinfo32.exe"
+      ],
+      "brief": "HWiNFO: hardware analysis and sensor monitoring tool.",
+      "detailed": "HWiNFO reports detailed hardware information and monitors sensors for temperatures, voltages, fan speeds and clocks. It is used for diagnostics, overclocking and logging system health."
+    },
+    {
+      "id": "hwmonitor",
+      "name": "HWMonitor",
+      "publisher": "CPUID",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "hwmonitor.exe",
+        "hwmonitor_x64.exe"
+      ],
+      "brief": "HWMonitor: hardware monitor for temperatures, voltages, fan speeds and power.",
+      "detailed": "HWMonitor reads the main health sensors of a PC. It shows current, minimum and maximum temperatures, voltages, fan speeds and power use."
+    },
+    {
+      "id": "msi-afterburner",
+      "name": "MSI Afterburner",
+      "publisher": "MSI",
+      "category": "utility",
+      "role": "app",
+      "exe": [
+        "msiafterburner.exe"
+      ],
+      "brief": "MSI Afterburner: graphics card overclocking and monitoring utility.",
+      "detailed": "MSI Afterburner adjusts graphics card clocks, voltage, power limits and fan curves. It also shows hardware monitoring graphs and an in-game overlay."
+    },
+    {
+      "id": "qbittorrent",
+      "name": "qBittorrent",
+      "publisher": "qBittorrent Project",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "qbittorrent.exe"
+      ],
+      "brief": "qBittorrent: open-source BitTorrent client with search and RSS support.",
+      "detailed": "qBittorrent downloads and shares files over the BitTorrent protocol. It manages torrents and magnet links with a built-in search engine, RSS downloader and bandwidth scheduling."
+    },
+    {
+      "id": "utorrent",
+      "name": "uTorrent",
+      "publisher": "Rainberry",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "utorrent.exe"
+      ],
+      "brief": "uTorrent: BitTorrent client for downloading and sharing files.",
+      "detailed": "uTorrent is a BitTorrent client that downloads and seeds files from torrents and magnet links. It manages a download queue with bandwidth controls."
+    },
+    {
+      "id": "free-download-manager",
+      "name": "Free Download Manager",
+      "publisher": "FreeDownloadManager",
+      "category": "networking",
+      "role": "app",
+      "exe": [
+        "fdm.exe"
+      ],
+      "brief": "Free Download Manager: download accelerator and manager for files, torrents and video.",
+      "detailed": "Free Download Manager speeds up and organizes downloads by splitting them into parts. It resumes broken downloads, schedules transfers and handles torrents and media downloads."
+    },
+    {
+      "id": "quicken",
+      "name": "Quicken",
+      "publisher": "Quicken",
+      "category": "finance",
+      "role": "app",
+      "exe": [
+        "qw.exe"
+      ],
+      "brief": "Quicken: personal finance app for budgets, bank accounts, bills and investments.",
+      "detailed": "Quicken tracks personal finances by downloading transactions from banks and cards. It is used for budgeting, bill management, investment tracking and financial reports."
+    },
+    {
+      "id": "google-earth-pro",
+      "name": "Google Earth Pro",
+      "publisher": "Google",
+      "category": "maps",
+      "role": "app",
+      "exe": [
+        "googleearth.exe"
+      ],
+      "brief": "Google Earth Pro: 3D globe for exploring satellite imagery, terrain and places.",
+      "detailed": "Google Earth Pro displays satellite imagery, terrain and 3D buildings on a virtual globe. It is used to explore places, measure distances, view historical imagery and import geographic data."
+    },
+    {
+      "id": "anki",
+      "name": "Anki",
+      "publisher": "Ankitects",
+      "category": "education",
+      "role": "app",
+      "exe": [
+        "anki.exe"
+      ],
+      "brief": "Anki: flashcard app that uses spaced repetition for memorization.",
+      "detailed": "Anki is a flashcard program that schedules reviews with spaced repetition. It is used to study languages, medicine and other subjects with shared or custom decks."
+    }
+  ]
+}

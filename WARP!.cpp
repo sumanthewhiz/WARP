@@ -1,10 +1,14 @@
-// WARP!.cpp : Defines the entry point for the application.
+// WARP!.cpp : entry point - process model, wiring, tray UI and command line.
 //
-// Process model (interim always-on runtime, gap-analysis RUN-1..RUN-7):
+// Process model:
 //   * Started at logon by a per-user scheduled task ("--headless"); restarted by the task and
 //     by Windows Error Reporting after a crash (CrashHandler); one instance per user (mutex).
-//   * The message pump starts first; storage, models and capture start on a worker thread;
-//     only the WinEvent hooks live on the UI thread. All DB writes go through the
+//   * The first thing wWinMain does is pin the process to ONE logical processor (CpuLimit). The
+//     same executable also runs the sandboxed helper processes ("--content-worker" reads documents
+//     and images, "--inference-worker" runs the Qwen3.5 model); they inherit that processor and
+//     run in job objects limited to it, so WARP as a whole never uses more than one CPU at a time.
+//   * The message pump starts first; storage, the summary engine and capture start on a worker
+//     thread; only the WinEvent hooks live on the UI thread. All DB writes go through the
 //     ActivityStore writer thread.
 //   * Session/power lifecycle: WM_ENDSESSION flushes and stops; presence (lock, sleep, away,
 //     passive) comes from PresenceMonitor and never pauses capture.
@@ -12,8 +16,11 @@
 #include "framework.h"
 #include "WARP!.h"
 #include "ActivityStore.h"
-#include "EntityStore.h"
-#include "HistoryEngine.h"
+#include "SummaryEngine.h"
+#include "AppCatalog.h"
+#include "ContentExtract.h"
+#include "InferenceWorker.h"
+#include "CpuLimit.h"
 #include "ApiServer.h"
 #include "FileCapture.h"
 #include "LaunchCapture.h"
@@ -23,8 +30,6 @@
 #include "PresenceMonitor.h"
 #include "ClipboardMonitor.h"
 #include "PrintMonitor.h"
-#include "ContextInference.h"
-#include "LlmSummarizer.h"
 #include "ForegroundChangeBroker.h"
 #include "EventContext.h"
 #include "EntityKey.h"
@@ -44,12 +49,13 @@
 #include <ctime>
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <map>
 
 #pragma comment(lib, "advapi32.lib")
 
 #define MAX_LOADSTRING 100
-#define WARP_PRODUCT_VERSION "6.0.0"
+#define WARP_PRODUCT_VERSION "7.0.0"
 
 // ---------- Theme system ----------
 struct Theme
@@ -129,8 +135,7 @@ HWND g_hWnd = nullptr;
 
 // Subsystems
 ActivityStore       g_store;
-EntityStore         g_entities(&g_store);
-HistoryEngine       g_history(&g_store);
+SummaryEngine       g_engine;
 ApiServer           g_api;
 FileCapture         g_files;
 LaunchCapture       g_launch;
@@ -138,8 +143,6 @@ WebCapture          g_web;
 FocusTracker        g_focus;
 ClipboardMonitor    g_clipboard;
 PrintMonitor        g_print;
-ContextInference    g_contextInference;
-LlmSummarizer       g_llmSummarizer;
 
 // Runtime state
 static std::wstring       g_dataDir;
@@ -161,43 +164,30 @@ static bool                g_presenceEvidencePaused = false;
 static bool               g_capturePausedApplied = false;
 static UINT               g_wmTaskbarCreated = 0;
 static int64_t            g_startedUtc = 0;
+static CpuLimit::State    g_cpu;                      // the single logical processor WARP runs on
+static std::wstring       g_workerTempDir;            // TEMP of the low-integrity workers
 
 // Child window handles for repositioning on resize
-static HWND g_hStatusLabel  = nullptr;
-static HWND g_hSectionLabel = nullptr;
-static HWND g_hCustomLabel  = nullptr;
-static HWND g_hEditSeconds  = nullptr;
-static HWND g_hBtnCustom    = nullptr;
-static HWND g_hDefaultLabel = nullptr;
-static HWND g_hBtnDefault   = nullptr;
-static HWND g_hResponseLabel= nullptr;
-static HWND g_hResponse     = nullptr;
-static HWND g_hBtnTheme    = nullptr;
-static HWND g_hBtnClear    = nullptr;
-static HWND g_hChkFile     = nullptr;
-static HWND g_hChkAppLaunch= nullptr;
-static HWND g_hChkAppFocus = nullptr;
-static HWND g_hChkBrowsing = nullptr;
-static HWND g_hFilterLabel = nullptr;
-static std::vector<HWND> g_hWindowBtns;
-
-// Inference exploration controls
-static HWND g_hInferLabel     = nullptr;
-static HWND g_hChkInferFile   = nullptr;
-static HWND g_hChkInferApp    = nullptr;
-static HWND g_hChkInferUrl    = nullptr;
-static HWND g_hInferFilterLbl = nullptr;
-static HWND g_hBtnInferTop    = nullptr;
-static HWND g_hEditInferPath  = nullptr;
-static HWND g_hBtnInferLookup = nullptr;
-static HWND g_hEditInferTopN  = nullptr;
-static HWND g_hInferTopNLabel = nullptr;
-
-// Recent context buttons + category / window selectors
-static HWND g_hBtnRecentContext  = nullptr;
-static HWND g_hBtnContextHistory = nullptr;
-static HWND g_hCtxCategoryCombo  = nullptr;
-static HWND g_hCtxWindowCombo    = nullptr;
+static HWND g_hStatusLabel   = nullptr;
+static HWND g_hBtnStatus     = nullptr;
+static HWND g_hBtnClear      = nullptr;
+static HWND g_hBtnTheme      = nullptr;
+static HWND g_hWindowLabel   = nullptr;
+static HWND g_hWindowCombo   = nullptr;
+static HWND g_hKindsLabel    = nullptr;
+static HWND g_hChkDocs       = nullptr;
+static HWND g_hChkImages     = nullptr;
+static HWND g_hChkApps       = nullptr;
+static HWND g_hChkWeb        = nullptr;
+static HWND g_hChkDetailed   = nullptr;
+static HWND g_hChkRaw        = nullptr;
+static HWND g_hBtnActivity   = nullptr;
+static HWND g_hBtnContext    = nullptr;
+static HWND g_hBtnHistory    = nullptr;
+static HWND g_hEditSearch    = nullptr;
+static HWND g_hBtnSearch     = nullptr;
+static HWND g_hResponseLabel = nullptr;
+static HWND g_hResponse      = nullptr;
 
 // Forward declarations
 ATOM                MyRegisterClass(HINSTANCE hInstance);
@@ -215,11 +205,13 @@ void                StartUiSubsystems();        // UI thread: hooks
 void                StopSubsystems();
 void                CreateUIControls(HWND hWnd, HINSTANCE hInstance);
 void                LayoutControls(HWND hWnd);
-void                SendApiQuery(HWND hWnd, const std::string& jsonRequest);
-void                OnQueryButton(HWND hWnd, int id);
+// Readable rendering of a successful API response (nullptr = raw JSON).
+using ResultRenderer = std::function<std::wstring(const WarpJson::Value&)>;
+void                SendApiQuery(HWND hWnd, const std::string& jsonRequest, ResultRenderer render = nullptr,
+                                 const wchar_t* busyText = nullptr);
+void                OnViewButton(HWND hWnd, int id);
 void                ToggleTheme(HWND hWnd);
 void                ClearHistory(HWND hWnd);
-void                OnInferenceButton(HWND hWnd, int id);
 void                ApplyPauseState();
 bool                SetCapturePaused(int64_t untilUtc);
 void                PurgeRecent(HWND hWnd, int64_t seconds, const wchar_t* label);
@@ -335,6 +327,49 @@ namespace
         return s == std::wstring::npos ? p : p.substr(0, s);
     }
 
+    // TEMP for the low-integrity workers (IFilters and codecs may write temporary files there).
+    // LocalLow is writable at low integrity; a reparse point there is never followed.
+    std::wstring WorkerTempDir()
+    {
+        PWSTR low = nullptr;
+        std::wstring dir;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppDataLow, KF_FLAG_CREATE, nullptr, &low)) && low)
+        {
+            const std::wstring parent = std::wstring(low) + L"\\WARP";
+            dir = parent + L"\\worker-tmp";
+            CreateDirectoryW(parent.c_str(), nullptr);
+            CreateDirectoryW(dir.c_str(), nullptr);
+            for (const std::wstring& p : { parent, dir })
+            {
+                const DWORD a = GetFileAttributesW(p.c_str());
+                if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT))
+                    dir.clear();
+            }
+        }
+        if (low) CoTaskMemFree(low);
+        return dir;
+    }
+
+    SummaryEngine::Config EngineConfigFrom(const WarpSettings& s)
+    {
+        SummaryEngine::Config c;
+        c.appDir = ExeDir();
+        c.dataDir = g_dataDir;
+        c.workerTempDir = g_workerTempDir;
+        c.modelSetting = s.summaryModel;
+        c.enabled = s.summariesEnabled;
+        c.onBattery = s.summarizeOnBattery;
+        c.documents = s.summarizeDocuments;
+        c.images = s.summarizeImages;
+        c.apps = s.summarizeApps;
+        c.web = s.summarizeWebPages;
+        c.maxDocumentChars = s.maxDocumentChars;
+        c.contextRefreshMinutes = s.contextRefreshMinutes;
+        c.modelIdleSeconds = s.modelIdleSeconds;
+        c.cpuLimited = g_cpu.applied;
+        return c;
+    }
+
     std::wstring ArgValue(int argc, wchar_t** argv, const wchar_t* name)
     {
         for (int i = 1; i + 1 < argc; ++i)
@@ -401,7 +436,8 @@ namespace
 }
 
 // CLI verbs: --install, --uninstall [--remove-data], --start, --status, --pause <minutes>, --resume,
-// --purge-hours <n>, --purge-domain <host>, --purge-path <folder>.
+// --purge-hours <n>, --purge-domain <host>, --purge-path <folder>, --context [minutes],
+// --activity [minutes], --search <text>, --summarize-file <path> [--model <name>] [--max-chars <n>].
 static int RunCli(int argc, wchar_t** argv, bool& handled)
 {
     handled = true;
@@ -448,8 +484,48 @@ static int RunCli(int argc, wchar_t** argv, bool& handled)
         CliPrint(r.ok ? L"WARP started." : L"Start failed: " + r.message);
         return r.ok ? 0 : 1;
     }
+    if (HasArg(argc, argv, L"--summarize-file"))
+    {
+        // One-shot summary of a document or image with the installed model - the same sandboxed
+        // workers, prompts and checks as the agent; no running agent is needed. Exit code 0 when the
+        // model wrote the summary, 3 when a fallback was used.
+        const std::wstring path = ArgValue(argc, argv, L"--summarize-file");
+        if (path.empty() || path.rfind(L"--", 0) == 0)
+        {
+            CliPrint(L"usage: WARP!.exe --summarize-file <path> [--model qwen3.5-2b|qwen3.5-0.8b] [--max-chars <500-16000>]");
+            return 1;
+        }
+        Settings::Instance().Load();
+        g_workerTempDir = WorkerTempDir();
+        SummaryEngine::Config c = EngineConfigFrom(Settings::Instance().Get());
+        if (HasArg(argc, argv, L"--model")) c.modelSetting = WarpJson::WideToUtf8(ArgValue(argc, argv, L"--model"));
+        if (HasArg(argc, argv, L"--max-chars"))
+            c.maxDocumentChars = (std::max)(500, (std::min)(16000, _wtoi(ArgValue(argc, argv, L"--max-chars").c_str())));
+        const std::string out = SummaryEngine::SummarizeFileOnce(c, path);
+        CliPrint(WarpJson::Utf8ToWide(out));
+        const WarpJson::ParseResult pr = WarpJson::Parse(out);
+        return pr.ok && pr.value.get("method").asString() == "model" ? 0 : 3;
+    }
+    auto minutesArg = [&](const wchar_t* name, int fallback)
+    {
+        const int v = _wtoi(ArgValue(argc, argv, name).c_str());
+        return (int64_t)(v > 0 ? (std::min)(v, 31 * 24 * 60) : fallback);
+    };
     std::string req;
     if (HasArg(argc, argv, L"--status")) req = "{\"op\":\"GetStatus\"}";
+    else if (HasArg(argc, argv, L"--context"))
+        req = "{\"op\":\"GetContextSummary\",\"window_secs\":" + std::to_string(minutesArg(L"--context", 60) * 60) +
+              ",\"wait_ms\":120000,\"include_items\":true}";
+    else if (HasArg(argc, argv, L"--activity"))
+        req = "{\"op\":\"QueryActivity\",\"window_secs\":" + std::to_string(minutesArg(L"--activity", 60) * 60) +
+              ",\"limit\":500,\"include_detailed\":true}";
+    else if (HasArg(argc, argv, L"--search"))
+    {
+        std::string out;
+        WarpJson::Writer w(out);
+        w.BeginObject().KV("op", "SearchActivity").KV("query", ArgValue(argc, argv, L"--search")).KV("limit", 50).EndObject();
+        req = out;
+    }
     else if (HasArg(argc, argv, L"--resume")) req = "{\"op\":\"Resume\"}";
     else if (HasArg(argc, argv, L"--pause"))
         req = "{\"op\":\"Pause\",\"minutes\":" + std::to_string(_wtoi(ArgValue(argc, argv, L"--pause").c_str()) > 0 ? _wtoi(ArgValue(argc, argv, L"--pause").c_str()) : 60) + "}";
@@ -494,6 +570,18 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    // Sandboxed helper processes (this same executable) are dispatched before anything else runs:
+    // no crash handler, no single-instance mutex, no settings, no window.
+    if (argv && argc >= 2 && (_wcsicmp(argv[1], L"--content-worker") == 0 || _wcsicmp(argv[1], L"--inference-worker") == 0))
+    {
+        const int rc = _wcsicmp(argv[1], L"--content-worker") == 0 ? ContentExtract::RunWorker(argc, argv)
+                                                                  : InferenceWorker::RunWorker(argc, argv);
+        LocalFree(argv);
+        return rc;
+    }
+    // One logical processor for all of WARP, applied before any other thread exists; the workers
+    // inherit it (and their job objects enforce it again).
+    g_cpu = CpuLimit::Apply(CpuLimit::ConfiguredIndexFromRegistry());
     {
         bool handled = false;
         int rc = argv ? RunCli(argc, argv, handled) : 0;
@@ -572,6 +660,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     WARP_LOG_INFO("main", "WARP %s starting (pid=%lu, session=%lu, headless=%d, restarted=%d, elevated=%d)",
                   WARP_PRODUCT_VERSION, GetCurrentProcessId(), EventContextUtil::OwnSessionId(),
                   g_headless ? 1 : 0, restarted ? 1 : 0, IsElevated() ? 1 : 0);
+    if (g_cpu.applied)
+        WARP_LOG_INFO("main", "limited to logical processor %d (group %u, mask 0x%llx, efficiency class %u, %s; %d processors)",
+                      g_cpu.index, (unsigned)g_cpu.group, (unsigned long long)g_cpu.mask, (unsigned)g_cpu.efficiencyClass,
+                      g_cpu.reason.c_str(), g_cpu.systemProcessors);
+    else
+        WARP_LOG_ERROR("main", "the single-processor limit could not be applied (error %lu); summarizing is disabled",
+                       g_cpu.error);
+    g_workerTempDir = WorkerTempDir();
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -589,11 +685,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     if (!cfg.consentAcknowledged)
     {
         int r = MessageBoxW(g_hWnd,
-            L"WARP records which files, apps and web pages you use on this PC (names, titles, paths and "
-            L"URLs - never file contents, keystrokes or screenshots) and keeps this history locally to help "
-            L"apps such as Search prioritize what matters to you.\n\n"
-            L"Private browsing windows, sign-in pages and excluded apps/sites are never recorded. You can pause "
-            L"or delete history at any time from the tray icon.\n\nStart recording now?",
+            L"WARP records which files, apps and web pages you use on this PC (names, titles, paths and URLs) "
+            L"and keeps this history locally to help apps such as Search understand what matters to you.\n\n"
+            L"To describe your activity, WARP reads the text of the documents and web pages and the content of "
+            L"the images you open, and writes short summaries with an AI model that runs only on this PC. The "
+            L"content itself is never stored or sent anywhere - only the summaries are kept. WARP never records "
+            L"keystrokes or screenshots.\n\n"
+            L"Private browsing windows, sign-in pages and excluded apps, sites and folders are never recorded or "
+            L"read. You can pause, turn summaries off or delete history at any time.\n\nStart recording now?",
             L"WARP - Activity history", MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND);
         Settings::Instance().SetConsentAcknowledged(true);
         if (r != IDYES) Settings::Instance().SetPausedUntil(INT64_MAX);
@@ -711,231 +810,106 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 }
 
 // ---------- Create all child controls ----------
+namespace
+{
+    HWND MakeLabel(HWND parent, HINSTANCE inst, const wchar_t* text)
+    {
+        HWND h = CreateWindowW(L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
+                               0, 0, 0, 0, parent, nullptr, inst, nullptr);
+        SendMessageW(h, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+        return h;
+    }
+
+    HWND MakeButton(HWND parent, HINSTANCE inst, const wchar_t* text, int id)
+    {
+        HWND h = CreateWindowW(L"BUTTON", text, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                               0, 0, 0, 0, parent, (HMENU)(INT_PTR)id, inst, nullptr);
+        SendMessageW(h, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+        return h;
+    }
+
+    HWND MakeCheck(HWND parent, HINSTANCE inst, const wchar_t* text, int id, bool checked)
+    {
+        HWND h = CreateWindowW(L"BUTTON", text, WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
+                               0, 0, 0, 0, parent, (HMENU)(INT_PTR)id, inst, nullptr);
+        SendMessageW(h, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+        if (checked) SendMessageW(h, BM_SETCHECK, BST_CHECKED, 0);
+        return h;
+    }
+
+    // Enter in the search box runs the search.
+    LRESULT CALLBACK SearchEditProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR)
+    {
+        if (msg == WM_KEYDOWN && wp == VK_RETURN)
+        {
+            PostMessageW(GetParent(h), WM_COMMAND, MAKEWPARAM(IDB_SEARCH, BN_CLICKED), 0);
+            return 0;
+        }
+        if (msg == WM_CHAR && (wp == L'\r' || wp == L'\n')) return 0;    // no beep
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+
+    struct WindowChoice { const wchar_t* label; int64_t secs; };
+    const WindowChoice kWindows[] = {
+        { L"Last 15 minutes", 900 },      { L"Last 30 minutes", 1800 }, { L"Last hour", 3600 },
+        { L"Last 2 hours", 7200 },        { L"Last 6 hours", 21600 },   { L"Last 24 hours", 86400 },
+        { L"Last 7 days", 7 * 86400 },    { L"Last 30 days", 30 * 86400 } };
+    const int kDefaultWindow = 2;          // last hour
+}
+
 void CreateUIControls(HWND hWnd, HINSTANCE hInstance)
 {
-    // Status label at top
     g_hStatusLabel = CreateWindowW(L"STATIC",
         L"\x25CF  Your friend WARP is trying to understand your needs in the background!",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
+        WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS,
         0, 0, 0, 0, hWnd, (HMENU)IDC_STATUS_TEXT, hInstance, nullptr);
     SendMessageW(g_hStatusLabel, WM_SETFONT, (WPARAM)g_hFontTitle, TRUE);
 
-    // Section: Predefined window queries
-    g_hSectionLabel = CreateWindowW(L"STATIC",
-        L"Query by Predefined Time Window",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
-        0, 0, 0, 0, hWnd, nullptr, hInstance, nullptr);
-    SendMessageW(g_hSectionLabel, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+    g_hBtnStatus = MakeButton(hWnd, hInstance, L"Status", IDB_SHOW_STATUS);
+    g_hBtnClear  = MakeButton(hWnd, hInstance, L"Clear History", IDB_CLEAR_HISTORY);
+    g_hBtnTheme  = MakeButton(hWnd, hInstance, L"Dark Mode", IDB_TOGGLE_THEME);
 
-    struct { int id; const wchar_t* label; } windowBtns[] = {
-        { IDB_QUERY_15M,  L"Last 15 min"  },
-        { IDB_QUERY_30M,  L"Last 30 min"  },
-        { IDB_QUERY_1H,   L"Last 1 hour"  },
-        { IDB_QUERY_2H,   L"Last 2 hours" },
-        { IDB_QUERY_6H,   L"Last 6 hours" },
-        { IDB_QUERY_24H,  L"Last 24 hours"},
-        { IDB_QUERY_7D,   L"Last 7 days"  },
-        { IDB_QUERY_15D,  L"Last 15 days" },
-        { IDB_QUERY_30D,  L"Last 30 days" },
-    };
+    g_hWindowLabel = MakeLabel(hWnd, hInstance, L"Time window");
+    g_hWindowCombo = CreateWindowExW(0, L"COMBOBOX", L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_HASSTRINGS,
+        0, 0, 0, 0, hWnd, (HMENU)IDC_WINDOW_COMBO, hInstance, nullptr);
+    SendMessageW(g_hWindowCombo, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+    for (const WindowChoice& c : kWindows) SendMessageW(g_hWindowCombo, CB_ADDSTRING, 0, (LPARAM)c.label);
+    SendMessageW(g_hWindowCombo, CB_SETCURSEL, kDefaultWindow, 0);
 
-    g_hWindowBtns.clear();
-    for (const auto& b : windowBtns)
-    {
-        HWND h = CreateWindowW(L"BUTTON", b.label,
-            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-            0, 0, 0, 0, hWnd, (HMENU)(INT_PTR)b.id, hInstance, nullptr);
-        SendMessageW(h, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-        g_hWindowBtns.push_back(h);
-    }
+    g_hKindsLabel  = MakeLabel(hWnd, hInstance, L"Include");
+    g_hChkDocs     = MakeCheck(hWnd, hInstance, L"Documents", IDC_CHK_DOCUMENTS, true);
+    g_hChkImages   = MakeCheck(hWnd, hInstance, L"Images", IDC_CHK_IMAGES, true);
+    g_hChkApps     = MakeCheck(hWnd, hInstance, L"Apps", IDC_CHK_APPS, true);
+    g_hChkWeb      = MakeCheck(hWnd, hInstance, L"Web pages", IDC_CHK_WEB, true);
+    g_hChkDetailed = MakeCheck(hWnd, hInstance, L"Detailed", IDC_CHK_DETAILED, false);
+    g_hChkRaw      = MakeCheck(hWnd, hInstance, L"Raw JSON", IDC_CHK_RAW_JSON, false);
 
-    // Section: Custom seconds
-    g_hCustomLabel = CreateWindowW(L"STATIC",
-        L"Query by Custom Seconds",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
-        0, 0, 0, 0, hWnd, nullptr, hInstance, nullptr);
-    SendMessageW(g_hCustomLabel, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hEditSeconds = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"300",
-        WS_CHILD | WS_VISIBLE | ES_NUMBER | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_EDIT_SECONDS, hInstance, nullptr);
-    SendMessageW(g_hEditSeconds, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hBtnCustom = CreateWindowW(L"BUTTON", L"Send Custom Query",
-        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDB_QUERY_CUSTOM, hInstance, nullptr);
-    SendMessageW(g_hBtnCustom, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    // Section: Default (empty) query
-    g_hDefaultLabel = CreateWindowW(L"STATIC",
-        L"Query with Default (empty body � returns last 1 hour)",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
-        0, 0, 0, 0, hWnd, nullptr, hInstance, nullptr);
-    SendMessageW(g_hDefaultLabel, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hBtnDefault = CreateWindowW(L"BUTTON", L"Send Default Query",
-        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDB_QUERY_DEFAULT, hInstance, nullptr);
-    SendMessageW(g_hBtnDefault, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    // Response area
-    g_hResponseLabel = CreateWindowW(L"STATIC",
-        L"API Response",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
-        0, 0, 0, 0, hWnd, nullptr, hInstance, nullptr);
-    SendMessageW(g_hResponseLabel, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hResponse = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL |
-        ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_READONLY,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_RESPONSE, hInstance, nullptr);
-    SendMessageW(g_hResponse, WM_SETFONT, (WPARAM)g_hFontMono, TRUE);
-
-    // Event type filter checkboxes
-    g_hFilterLabel = CreateWindowW(L"STATIC",
-        L"Event Types to Query:",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_FILTER_LABEL, hInstance, nullptr);
-    SendMessageW(g_hFilterLabel, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hChkFile = CreateWindowW(L"BUTTON", L"File Activity",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CHK_FILE, hInstance, nullptr);
-    SendMessageW(g_hChkFile, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hChkFile, BM_SETCHECK, BST_CHECKED, 0);
-
-    g_hChkAppLaunch = CreateWindowW(L"BUTTON", L"App Launches",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CHK_APP_LAUNCH, hInstance, nullptr);
-    SendMessageW(g_hChkAppLaunch, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hChkAppLaunch, BM_SETCHECK, BST_CHECKED, 0);
-
-    g_hChkAppFocus = CreateWindowW(L"BUTTON", L"App Focus",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CHK_APP_FOCUS, hInstance, nullptr);
-    SendMessageW(g_hChkAppFocus, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hChkAppFocus, BM_SETCHECK, BST_CHECKED, 0);
-
-    g_hChkBrowsing = CreateWindowW(L"BUTTON", L"Browsing Activity",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CHK_BROWSING, hInstance, nullptr);
-    SendMessageW(g_hChkBrowsing, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hChkBrowsing, BM_SETCHECK, BST_CHECKED, 0);
-
-    // Clear History button (top-right, left of theme toggle)
-    g_hBtnClear = CreateWindowW(L"BUTTON", L"Clear History",
-        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDB_CLEAR_HISTORY, hInstance, nullptr);
-    SendMessageW(g_hBtnClear, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    // Theme toggle button (top-right corner)
-    g_hBtnTheme = CreateWindowW(L"BUTTON", L"Dark Mode",
-        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDB_TOGGLE_THEME, hInstance, nullptr);
-    SendMessageW(g_hBtnTheme, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    // --- Inference exploration section ---
-    g_hInferLabel = CreateWindowW(L"STATIC",
-        L"Explore Precomputed Inferences",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_INFER_LABEL, hInstance, nullptr);
-    SendMessageW(g_hInferLabel, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hInferFilterLbl = CreateWindowW(L"STATIC",
-        L"Entity Types:",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_INFER_FILTER_LABEL, hInstance, nullptr);
-    SendMessageW(g_hInferFilterLbl, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hChkInferFile = CreateWindowW(L"BUTTON", L"Files",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CHK_INFER_FILE, hInstance, nullptr);
-    SendMessageW(g_hChkInferFile, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hChkInferFile, BM_SETCHECK, BST_CHECKED, 0);
-
-    g_hChkInferApp = CreateWindowW(L"BUTTON", L"Apps",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CHK_INFER_APP, hInstance, nullptr);
-    SendMessageW(g_hChkInferApp, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hChkInferApp, BM_SETCHECK, BST_CHECKED, 0);
-
-    g_hChkInferUrl = CreateWindowW(L"BUTTON", L"URLs",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CHK_INFER_URL, hInstance, nullptr);
-    SendMessageW(g_hChkInferUrl, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hChkInferUrl, BM_SETCHECK, BST_CHECKED, 0);
-
-    g_hInferTopNLabel = CreateWindowW(L"STATIC",
-        L"Top N:",
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_INFER_TOPN_LABEL, hInstance, nullptr);
-    SendMessageW(g_hInferTopNLabel, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hEditInferTopN = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"50",
-        WS_CHILD | WS_VISIBLE | ES_NUMBER | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_EDIT_INFER_TOPN, hInstance, nullptr);
-    SendMessageW(g_hEditInferTopN, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hBtnInferTop = CreateWindowW(L"BUTTON", L"Show Top Inferences",
-        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDB_INFER_TOP, hInstance, nullptr);
-    SendMessageW(g_hBtnInferTop, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hEditInferPath = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+    g_hBtnActivity = MakeButton(hWnd, hInstance, L"Show Activity", IDB_SHOW_ACTIVITY);
+    g_hBtnContext  = MakeButton(hWnd, hInstance, L"Summarize Context", IDB_SUMMARIZE_CONTEXT);
+    g_hBtnHistory  = MakeButton(hWnd, hInstance, L"Context History", IDB_CONTEXT_HISTORY);
+    g_hEditSearch  = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_EDIT_INFER_PATH, hInstance, nullptr);
-    SendMessageW(g_hEditInferPath, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hEditInferPath, EM_SETCUEBANNER, TRUE, (LPARAM)L"Enter path or URL to look up...");
+        0, 0, 0, 0, hWnd, (HMENU)IDC_EDIT_SEARCH, hInstance, nullptr);
+    SendMessageW(g_hEditSearch, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+    SendMessageW(g_hEditSearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search names and summaries...");
+    SendMessageW(g_hEditSearch, EM_LIMITTEXT, 256, 0);
+    SetWindowSubclass(g_hEditSearch, SearchEditProc, 1, 0);
+    g_hBtnSearch   = MakeButton(hWnd, hInstance, L"Search", IDB_SEARCH);
 
-    g_hBtnInferLookup = CreateWindowW(L"BUTTON", L"Lookup",
-        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDB_INFER_LOOKUP, hInstance, nullptr);
-    SendMessageW(g_hBtnInferLookup, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    // Recent context buttons (latest snapshot + last-N history)
-    g_hBtnRecentContext = CreateWindowW(L"BUTTON", L"Show Context Summary",
-        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDB_RECENT_CONTEXT, hInstance, nullptr);
-    SendMessageW(g_hBtnRecentContext, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    g_hBtnContextHistory = CreateWindowW(L"BUTTON", L"Show Summary History (last 10)",
-        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-        0, 0, 0, 0, hWnd, (HMENU)IDB_CONTEXT_HISTORY, hInstance, nullptr);
-    SendMessageW(g_hBtnContextHistory, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-
-    // Category drop-down: narrows the context one-liner returned by the
-    // two buttons above to a single facet (Files / Websites / Apps)
-    // or shows the combined view (All).  Default = All.
-    g_hCtxCategoryCombo = CreateWindowExW(0, L"COMBOBOX", L"",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
-        CBS_DROPDOWNLIST | CBS_HASSTRINGS,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CTX_CATEGORY, hInstance, nullptr);
-    SendMessageW(g_hCtxCategoryCombo, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hCtxCategoryCombo, CB_ADDSTRING, 0, (LPARAM)L"All");
-    SendMessageW(g_hCtxCategoryCombo, CB_ADDSTRING, 0, (LPARAM)L"Files");
-    SendMessageW(g_hCtxCategoryCombo, CB_ADDSTRING, 0, (LPARAM)L"Websites");
-    SendMessageW(g_hCtxCategoryCombo, CB_ADDSTRING, 0, (LPARAM)L"Apps");
-    SendMessageW(g_hCtxCategoryCombo, CB_SETCURSEL, 0, 0); // default "All"
-
-    // Window-length drop-down: controls how far back the snapshot
-    // looks for activity.  Default = Last 15 minutes (which matches
-    // the rolling-history compute cadence).
-    g_hCtxWindowCombo = CreateWindowExW(0, L"COMBOBOX", L"",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
-        CBS_DROPDOWNLIST | CBS_HASSTRINGS,
-        0, 0, 0, 0, hWnd, (HMENU)IDC_CTX_WINDOW, hInstance, nullptr);
-    SendMessageW(g_hCtxWindowCombo, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 5 minutes");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 15 minutes");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 30 minutes");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 1 hour");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 2 hours");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 6 hours");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 24 hours");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 7 days");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 15 days");
-    SendMessageW(g_hCtxWindowCombo, CB_ADDSTRING, 0, (LPARAM)L"Last 30 days");
-    SendMessageW(g_hCtxWindowCombo, CB_SETCURSEL, 1, 0); // default "Last 15 minutes"
+    g_hResponseLabel = MakeLabel(hWnd, hInstance, L"Results");
+    g_hResponse = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
+        0, 0, 0, 0, hWnd, (HMENU)IDC_RESPONSE, hInstance, nullptr);
+    SendMessageW(g_hResponse, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+    SendMessageW(g_hResponse, EM_SETLIMITTEXT, 0, 0);
+    SetWindowTextW(g_hResponse,
+        L"Choose a time window, then:\r\n\r\n"
+        L"  \x2022 Show Activity - what you worked on, with a short summary of each document, image, app and web page.\r\n"
+        L"  \x2022 Summarize Context - an overview of the whole period, written from those summaries.\r\n"
+        L"  \x2022 Context History - the hourly and on-demand overviews WARP has kept.\r\n"
+        L"  \x2022 Search - find items by name or by what their summary says.\r\n\r\n"
+        L"Summaries are written by an AI model that runs only on this PC, on a single processor core.");
 
     LayoutControls(hWnd);
 }
@@ -945,351 +919,590 @@ void LayoutControls(HWND hWnd)
 {
     RECT rc;
     GetClientRect(hWnd, &rc);
-    int W = rc.right - rc.left;
-    int H = rc.bottom - rc.top;
-    int pad = 16;
-    int y = pad;
+    const int W = rc.right - rc.left, H = rc.bottom - rc.top;
+    const int pad = 16, gap = 8, buttonH = 30;
 
-    // Theme toggle button in top-right corner
-    int themeBtnW = 110;
-    int themeBtnH = 30;
-    int clearBtnW = 120;
-    int btnGap = 8;
-    MoveWindow(g_hBtnTheme, W - pad - themeBtnW, y, themeBtnW, themeBtnH, TRUE);
-
-    // Clear History button to the left of theme toggle
-    MoveWindow(g_hBtnClear, W - pad - themeBtnW - btnGap - clearBtnW, y, clearBtnW, themeBtnH, TRUE);
-
-    // Status text (leave room for both buttons)
-    int headerBtnsW = themeBtnW + btnGap + clearBtnW + 8;
-    MoveWindow(g_hStatusLabel, pad, y, W - 2 * pad - headerBtnsW, 30, TRUE);
-    y += 40;
-
-    // Separator (we'll paint it; just track y)
-    y += 4;
-
-    // Section: predefined
-    MoveWindow(g_hSectionLabel, pad, y, W - 2 * pad, 20, TRUE);
-    y += 26;
-
-    int btnW = 120;
-    int btnH = 34;
-    int gap = 8;
-    int x = pad;
-    for (size_t i = 0; i < g_hWindowBtns.size(); ++i)
+    // Header: title on the left, buttons on the right.
+    int x = W - pad;
+    const struct { HWND h; int w; } header[] = { { g_hBtnTheme, 110 }, { g_hBtnClear, 120 }, { g_hBtnStatus, 90 } };
+    for (const auto& b : header)
     {
-        if (x + btnW > W - pad)
-        {
-            x = pad;
-            y += btnH + gap;
-        }
-        MoveWindow(g_hWindowBtns[i], x, y, btnW, btnH, TRUE);
-        x += btnW + gap;
+        x -= b.w;
+        MoveWindow(b.h, x, pad, b.w, buttonH, TRUE);
+        x -= gap;
     }
-    y += btnH + gap + 8;
+    MoveWindow(g_hStatusLabel, pad, pad, (std::max)(100, x - pad), buttonH, TRUE);
 
-    // Section: custom seconds
-    MoveWindow(g_hCustomLabel, pad, y, W - 2 * pad, 20, TRUE);
-    y += 26;
-    MoveWindow(g_hEditSeconds, pad, y, 120, 30, TRUE);
-    MoveWindow(g_hBtnCustom, pad + 120 + gap, y, 180, 30, TRUE);
-    y += 38 + 8;
+    // Controls below the separator (drawn at y = 52 by WM_ERASEBKGND), left to right, wrapping.
+    const int rowH = 30;
+    int y = 66, cx = pad;
+    auto place = [&](HWND h, int w, int height, int gapBefore, bool newRow)
+    {
+        if (newRow || (cx > pad && cx + gapBefore + w > W - pad))
+        {
+            cx = pad;
+            y += rowH + 10;
+        }
+        else if (cx > pad) cx += gapBefore;
+        // A combo box's height includes its drop-down list; centre on the visible part.
+        MoveWindow(h, cx, y + (rowH - (std::min)(height, 26)) / 2, w, height, TRUE);
+        cx += w;
+    };
+    place(g_hWindowLabel, 82, 26, 0, false);
+    place(g_hWindowCombo, 150, 320, 4, false);
+    place(g_hKindsLabel, 54, 26, 28, false);
+    place(g_hChkDocs, 100, 26, 4, false);
+    place(g_hChkImages, 76, 26, 8, false);
+    place(g_hChkApps, 62, 26, 8, false);
+    place(g_hChkWeb, 96, 26, 8, false);
+    place(g_hChkDetailed, 84, 26, 28, false);
+    place(g_hChkRaw, 92, 26, 8, false);
+    place(g_hBtnActivity, 130, buttonH, 0, true);
+    place(g_hBtnContext, 160, buttonH, gap, false);
+    place(g_hBtnHistory, 140, buttonH, gap, false);
+    const int searchW = (std::max)(180, (std::min)(440, W - pad - cx - 28 - gap - 90));
+    place(g_hEditSearch, searchW, 26, 28, false);
+    place(g_hBtnSearch, 90, buttonH, gap, false);
 
-    // Section: default
-    MoveWindow(g_hDefaultLabel, pad, y, W - 2 * pad, 20, TRUE);
-    y += 26;
-    MoveWindow(g_hBtnDefault, pad, y, 180, 30, TRUE);
-    y += 38 + 8;
-
-    // Event type filter checkboxes
-    MoveWindow(g_hFilterLabel, pad, y, 180, 20, TRUE);
-    int chkX = pad + 180;
-    int chkW = 130;
-    MoveWindow(g_hChkFile,      chkX,              y, chkW, 20, TRUE);
-    MoveWindow(g_hChkAppLaunch, chkX + chkW + gap, y, chkW, 20, TRUE);
-    MoveWindow(g_hChkAppFocus,  chkX + 2 * (chkW + gap), y, chkW, 20, TRUE);
-    MoveWindow(g_hChkBrowsing,  chkX + 3 * (chkW + gap), y, 160, 20, TRUE);
-    y += 28;
-
-    // --- Inference exploration section ---
-    MoveWindow(g_hInferLabel, pad, y, W - 2 * pad, 20, TRUE);
+    y += rowH + 14;
+    MoveWindow(g_hResponseLabel, pad, y, 300, 20, TRUE);
     y += 24;
-
-    // Entity type filter + Top N + Show button (all on one row)
-    int infLblW = 100;
-    int infChkW = 70;
-    MoveWindow(g_hInferFilterLbl, pad, y, infLblW, 20, TRUE);
-    int ix = pad + infLblW;
-    MoveWindow(g_hChkInferFile, ix, y, infChkW, 20, TRUE);  ix += infChkW + gap;
-    MoveWindow(g_hChkInferApp,  ix, y, infChkW, 20, TRUE);  ix += infChkW + gap;
-    MoveWindow(g_hChkInferUrl,  ix, y, infChkW, 20, TRUE);  ix += infChkW + gap + 8;
-    MoveWindow(g_hInferTopNLabel, ix, y, 50, 20, TRUE);      ix += 50;
-    MoveWindow(g_hEditInferTopN,  ix, y, 60, 24, TRUE);      ix += 60 + gap;
-    MoveWindow(g_hBtnInferTop, ix, y, 180, 28, TRUE);
-    y += 32;
-
-    // Lookup row: path edit + Lookup button
-    int lookupBtnW = 100;
-    int editW = W - 2 * pad - lookupBtnW - gap;
-    if (editW < 200) editW = 200;
-    MoveWindow(g_hEditInferPath, pad, y, editW, 26, TRUE);
-    MoveWindow(g_hBtnInferLookup, pad + editW + gap, y, lookupBtnW, 26, TRUE);
-    y += 34;
-
-    // Recent context buttons + category selector + window selector
-    int ctxBtnW       = 200;
-    int ctxBtnW2      = 250;
-    int ctxCatComboW  = 110;
-    int ctxWinComboW  = 160;
-    int xCursor = pad;
-    MoveWindow(g_hBtnRecentContext,  xCursor, y, ctxBtnW,   30, TRUE);
-    xCursor += ctxBtnW + gap;
-    MoveWindow(g_hBtnContextHistory, xCursor, y, ctxBtnW2,  30, TRUE);
-    xCursor += ctxBtnW2 + gap;
-    // ComboBox visible height = field + drop-list; CB_DROPDOWNLIST uses
-    // the height parameter as the *combined* drop-list height.  Give
-    // the category combo ~6 lines (4 items + room) and the window
-    // combo ~12 lines (10 items + room).
-    MoveWindow(g_hCtxCategoryCombo,  xCursor, y, ctxCatComboW, 30 + 6  * 20, TRUE);
-    xCursor += ctxCatComboW + gap;
-    MoveWindow(g_hCtxWindowCombo,    xCursor, y, ctxWinComboW, 30 + 12 * 20, TRUE);
-    y += 38;
-
-    // Response label
-    MoveWindow(g_hResponseLabel, pad, y, W - 2 * pad, 20, TRUE);
-    y += 24;
-
-    // Response edit fills the rest
-    int respH = H - y - pad;
-    if (respH < 60) respH = 60;
-    MoveWindow(g_hResponse, pad, y, W - 2 * pad, respH, TRUE);
+    MoveWindow(g_hResponse, pad, y, (std::max)(100, W - 2 * pad), (std::max)(60, H - y - pad), TRUE);
 }
 
-// ---------- Pipe query (runs on background thread, posts result back) ----------
+// ---------- Requests from the UI (run off the UI thread; the text is posted back) ----------
+// WM_QUERY_RESULT: lParam = new wchar_t[] (the window deletes it), wParam = 1 for monospace (raw JSON).
 static const UINT WM_QUERY_RESULT = WM_USER + 50;
 
-// Walks a pretty-printed JSON string line by line and, on any line that
-// declares a known epoch-seconds timestamp field, appends a JS-style
-// "// YYYY-MM-DD HH:MM:SS" annotation. The output is intended for the
-// API Response edit control only -- it is not strictly valid JSON
-// after annotation, but it is human-readable and round-trips through
-// any JSON-tolerant viewer that ignores // comments.
-//
-// Annotation rules:
-//   * Only lines containing one of TS_KEYS get annotated.
-//   * The first decimal-integer value after the ":" is interpreted as
-//     a Unix epoch in seconds.
-//   * Values outside [1e9, 1e11] are skipped (filters out 0, recency
-//     scores, version numbers, and millisecond timestamps that would
-//     blow past the year 5138 if treated as seconds).
-//   * Conversion uses localtime_s so the displayed time matches the
-//     user's wall clock.
-static std::string AnnotateTimestamps(const std::string& s)
+namespace
 {
-    static const char* const TS_KEYS[] = {
-        "\"timestamp\"",
-        "\"last_event_ts\"",
-        "\"last_open_ts\"",
-        "\"last_edit_ts\"",
-        "\"updated_at\"",
-        "\"first_seen_ts\"",
-        "\"window_start\"",
-        "\"window_end\"",
-        "\"created_window_ms\"", // also epoch-like in some payloads
-    };
+    std::wstring W(const std::string& s) { return WarpJson::Utf8ToWide(s); }
 
-    std::string out;
-    out.reserve(s.size() + 256);
-
-    size_t lineStart = 0;
-    for (size_t i = 0; i <= s.size(); ++i)
+    std::wstring LocalTime(int64_t ms, const wchar_t* format)
     {
-        bool atEnd = (i == s.size());
-        bool atNewline = !atEnd && s[i] == '\n';
-        if (!atEnd && !atNewline) continue;
-
-        std::string line = s.substr(lineStart, i - lineStart);
-        while (!line.empty() && line.back() == '\r') line.pop_back();
-
-        for (const char* k : TS_KEYS)
-        {
-            size_t kp = line.find(k);
-            if (kp == std::string::npos) continue;
-            size_t cp = line.find(':', kp);
-            if (cp == std::string::npos) continue;
-
-            size_t vp = cp + 1;
-            while (vp < line.size() && (line[vp] == ' ' || line[vp] == '\t'))
-                ++vp;
-
-            size_t ve = vp;
-            while (ve < line.size() && line[ve] >= '0' && line[ve] <= '9')
-                ++ve;
-            if (ve == vp) break; // no integer to annotate
-
-            int64_t epoch = _strtoi64(line.c_str() + vp, nullptr, 10);
-            if (epoch < 1000000000LL || epoch > 99999999999LL)
-                break; // implausible as Unix-seconds; leave alone
-
-            time_t t = static_cast<time_t>(epoch);
-            struct tm tmBuf;
-            if (localtime_s(&tmBuf, &t) != 0) break;
-
-            char ts[64];
-            strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmBuf);
-
-            // Append the annotation. A trailing comma may already be
-            // present after the integer (",\r\n") -- preserve it by
-            // splicing in just before the first non-numeric char that
-            // is also non-comma.
-            size_t insertAt = ve;
-            if (insertAt < line.size() && line[insertAt] == ',')
-                ++insertAt;
-
-            std::string annotation = "  // ";
-            annotation += ts;
-            line.insert(insertAt, annotation);
-            break; // one annotation per line is enough
-        }
-
-        out += line;
-        if (atNewline)
-        {
-            out += "\r\n";
-            lineStart = i + 1;
-        }
+        if (ms <= 0) return std::wstring();
+        const time_t t = (time_t)(ms / 1000);
+        struct tm lt = {};
+        if (localtime_s(&lt, &t) != 0) return std::wstring();
+        wchar_t buf[96] = {};
+        wcsftime(buf, 96, format, &lt);
+        return buf;
     }
-    return out;
-}
 
-void SendApiQuery(HWND hWnd, const std::string& jsonRequest)
-{
-    // Show "Querying..." immediately
-    SetWindowTextW(g_hResponse, L"Querying...");
-
-    // Copy request for the thread
-    std::string* req = new std::string(jsonRequest);
-
-    std::thread([hWnd, req]() {
-        std::string response = g_subsystemsUp.load()
-            ? g_api.Handle(*req, ApiClient::InProcess())
-            : std::string("Error: WARP is still starting up - try again in a moment.");
-
+    std::wstring Duration(int64_t secs)
+    {
+        if (secs < 60) return std::to_wstring((std::max<int64_t>)(secs, 0)) + L" s";
+        if (secs < 3600) return std::to_wstring(secs / 60) + L" min";
+        if (secs < 2 * 86400)
         {
-            if (!response.empty() && response[0] == '{')
+            const int64_t m = (secs % 3600) / 60;
+            return std::to_wstring(secs / 3600) + L" h" + (m ? L" " + std::to_wstring(m) + L" min" : std::wstring());
+        }
+        return std::to_wstring(secs / 86400) + L" days";
+    }
+
+    // "1 page read" / "3 pages read".
+    std::wstring Count(int64_t n, const wchar_t* one, const wchar_t* many)
+    {
+        return std::to_wstring(n) + L" " + (n == 1 ? one : many);
+    }
+
+    std::wstring KindLabel(const std::string& kind)
+    {
+        if (kind == "document") return L"Document";
+        if (kind == "image") return L"Image";
+        if (kind == "app") return L"App";
+        if (kind == "web") return L"Web page";
+        return W(kind);
+    }
+
+    std::wstring WindowLabel(int64_t secs)
+    {
+        for (const WindowChoice& c : kWindows)
+            if (c.secs == secs) return c.label;
+        return L"Last " + Duration(secs);
+    }
+
+    // How a summary was produced, when it was not written by the model from the content.
+    std::wstring MethodNote(const std::string& method)
+    {
+        if (method.empty() || method == "model") return std::wstring();
+        if (method == "catalog") return L" [app catalog]";
+        if (method == "metadata") return L" [from name and type - content not read]";
+        if (method == "extractive") return L" [excerpt - model unavailable]";
+        if (method == "mixed") return L" [partly written by the model]";
+        return L" [" + W(method) + L"]";
+    }
+
+    // "WINWORD.EXE" -> "Microsoft Word" when the catalog knows the app.
+    std::wstring AppName(const std::string& exe)
+    {
+        if (exe.empty()) return std::wstring();
+        if (const AppCatalog::Entry* e = AppCatalog::FindByExe(W(exe))) return W(e->name);
+        return W(exe);
+    }
+
+    std::wstring Verb(const std::string& action)
+    {
+        static const std::map<std::string, const wchar_t*> verbs = {
+            { "open", L"opened" }, { "read", L"opened" }, { "modify", L"edited" }, { "write", L"edited" },
+            { "create", L"created" }, { "rename", L"renamed" }, { "delete", L"deleted" }, { "launch", L"launched" },
+            { "visit", L"visited" }, { "print", L"printed" } };
+        auto it = verbs.find(action);
+        return it == verbs.end() ? W(action) : it->second;
+    }
+
+    // Pretty JSON (escape-aware) for the raw view.
+    std::string PrettyJson(const std::string& s)
+    {
+        std::string out;
+        out.reserve(s.size() * 2);
+        int indent = 0;
+        bool inString = false, escape = false;
+        auto newline = [&]() { out += "\r\n"; out.append((size_t)(std::max)(indent, 0) * 2, ' '); };
+        for (size_t i = 0; i < s.size(); ++i)
+        {
+            const char c = s[i];
+            if (inString)
             {
-
-                // Pretty-print the JSON (simple indentation)
-                std::string pretty;
-                pretty.reserve(response.size() * 2);
-                int indent = 0;
-                bool inString = false;
-                for (size_t i = 0; i < response.size(); ++i)
-                {
-                    char c = response[i];
-                    if (c == '"' && (i == 0 || response[i - 1] != '\\'))
-                        inString = !inString;
-
-                    if (!inString)
-                    {
-                        if (c == '{' || c == '[')
-                        {
-                            pretty += c;
-                            pretty += "\r\n";
-                            indent += 2;
-                            pretty.append(indent, ' ');
-                            continue;
-                        }
-                        if (c == '}' || c == ']')
-                        {
-                            pretty += "\r\n";
-                            indent -= 2;
-                            if (indent < 0) indent = 0;
-                            pretty.append(indent, ' ');
-                            pretty += c;
-                            continue;
-                        }
-                        if (c == ',')
-                        {
-                            pretty += c;
-                            pretty += "\r\n";
-                            pretty.append(indent, ' ');
-                            continue;
-                        }
-                        if (c == ':')
-                        {
-                            pretty += ": ";
-                            continue;
-                        }
-                    }
-                    pretty += c;
-                }
-                response = AnnotateTimestamps(pretty);
+                out += c;
+                if (escape) escape = false;
+                else if (c == '\\') escape = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+            switch (c)
+            {
+            case '"': inString = true; out += c; break;
+            case '{': case '[':
+            {
+                const char close = c == '{' ? '}' : ']';
+                size_t j = i + 1;
+                while (j < s.size() && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n')) ++j;
+                if (j < s.size() && s[j] == close) { out += c; out += close; i = j; break; }   // empty: one line
+                out += c;
+                ++indent;
+                newline();
+                break;
+            }
+            case '}': case ']': --indent; newline(); out += c; break;
+            case ',': out += c; newline(); break;
+            case ':': out += ": "; break;
+            case ' ': case '\t': case '\r': case '\n': break;
+            default: out += c;
             }
         }
+        return out;
+    }
 
-        delete req;
+    // Appends "  // 2026-12-17 10:42:05" (local time) to timestamp members of pretty JSON: keys ending in
+    // "_ms" holding Unix milliseconds, and "now" / "*_utc" / "paused_until" holding Unix seconds.
+    std::string AnnotateTimestamps(const std::string& pretty)
+    {
+        std::string out;
+        out.reserve(pretty.size() + pretty.size() / 4);
+        size_t start = 0;
+        for (;;)
+        {
+            size_t end = pretty.find("\r\n", start);
+            const bool last = end == std::string::npos;
+            if (last) end = pretty.size();
+            std::string line = pretty.substr(start, end - start);
+            const size_t q1 = line.find('"');
+            const size_t q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
+            if (q2 != std::string::npos && q2 + 1 < line.size() && line[q2 + 1] == ':')
+            {
+                const std::string key = line.substr(q1 + 1, q2 - q1 - 1);
+                size_t vp = q2 + 2;
+                while (vp < line.size() && line[vp] == ' ') ++vp;
+                size_t ve = vp;
+                while (ve < line.size() && line[ve] >= '0' && line[ve] <= '9') ++ve;
+                if (ve > vp && (ve == line.size() || line[ve] == ','))
+                {
+                    const int64_t v = _strtoi64(line.c_str() + vp, nullptr, 10);
+                    const bool msKey = key.size() > 3 && key.compare(key.size() - 3, 3, "_ms") == 0;
+                    const bool secKey = key == "now" || key == "paused_until" ||
+                                        (key.size() > 4 && key.compare(key.size() - 4, 4, "_utc") == 0);
+                    int64_t ms = 0;
+                    if (msKey && v >= 1000000000000LL && v < 100000000000000LL) ms = v;
+                    else if (secKey && v >= 1000000000LL && v < 100000000000LL) ms = v * 1000;
+                    if (ms)
+                    {
+                        const std::wstring ts = LocalTime(ms, L"%Y-%m-%d %H:%M:%S");
+                        if (!ts.empty()) line += "  // " + WarpJson::WideToUtf8(ts);
+                    }
+                }
+            }
+            out += line;
+            if (last) break;
+            out += "\r\n";
+            start = end + 2;
+        }
+        return out;
+    }
 
-        // Marshal result back to UI thread
-        wchar_t* wResult = nullptr;
-        int wlen = MultiByteToWideChar(CP_UTF8, 0, response.c_str(), -1, nullptr, 0);
-        wResult = new wchar_t[wlen];
-        MultiByteToWideChar(CP_UTF8, 0, response.c_str(), -1, wResult, wlen);
-        PostMessageW(hWnd, WM_QUERY_RESULT, 0, (LPARAM)wResult);
+    // ---- readable views ----
+    std::wstring RenderActivity(const WarpJson::Value& v, int64_t windowSecs, bool detailed)
+    {
+        // Consecutive events of the same item (newest first) are shown as one entry.
+        struct Entry
+        {
+            std::string key, kind, state, brief, detailedText, method;
+            std::wstring display, app;
+            std::vector<std::wstring> verbs;
+            int64_t lastMs = 0, activeSecs = 0;
+            bool summarized = false;
+        };
+        std::vector<Entry> entries;
+        size_t events = 0;
+        for (const WarpJson::Value& r : v.get("activities").items())
+        {
+            ++events;
+            const WarpJson::Value& subject = r.get("subject");
+            const std::string key = subject.get("key").asString();
+            if (entries.empty() || entries.back().key != key)
+            {
+                entries.emplace_back();
+                Entry& e = entries.back();
+                e.key = key;
+                e.kind = subject.get("kind").asString();
+                e.state = subject.get("state").asString();
+                e.display = W(subject.get("display").asString());
+                e.lastMs = r.get("end_ms").asInt64(0);
+            }
+            Entry& e = entries.back();
+            const std::string action = r.get("action").asString();
+            if (action == "focus") e.activeSecs += (std::max<int64_t>)(0, r.get("active_secs").asInt64(0));
+            else
+            {
+                const std::wstring verb = Verb(action);
+                if (std::find(e.verbs.begin(), e.verbs.end(), verb) == e.verbs.end()) e.verbs.push_back(verb);
+            }
+            if (e.app.empty() && e.kind != "app" && r.get("type").asString() == "focus") e.app = AppName(r.get("app").asString());
+            const WarpJson::Value& summary = r.get("summary");
+            if (!e.summarized && summary.isObject())
+            {
+                e.summarized = true;
+                e.brief = summary.get("brief").asString();
+                e.detailedText = summary.get("detailed").asString();
+                e.method = summary.get("method").asString();
+            }
+        }
+        std::wstring out = L"Activity \x2014 " + WindowLabel(windowSecs);
+        if (entries.empty())
+            return out + L"\r\n\r\nNothing was recorded in this period (or everything was excluded, private or deleted).";
+        out += L"  \x00B7  " + std::to_wstring(entries.size()) + (entries.size() == 1 ? L" item" : L" items") + L" from " +
+               std::to_wstring(events) + (events == 1 ? L" event" : L" events") + L"\r\n";
+        std::wstring day;
+        for (const Entry& e : entries)
+        {
+            const std::wstring d = LocalTime(e.lastMs, L"%A, %d %B");
+            if (d != day)
+            {
+                out += L"\r\n" + d + L"\r\n";
+                day = d;
+            }
+            out += L"\r\n  " + LocalTime(e.lastMs, L"%H:%M") + L"   " + KindLabel(e.kind) + L"  \x00B7  " + e.display + L"\r\n";
+            std::wstring what;
+            for (const std::wstring& verb : e.verbs) what += (what.empty() ? L"" : L", ") + verb;
+            if (e.activeSecs > 0) what += (what.empty() ? L"used " : L", used ") + Duration(e.activeSecs);
+            if (!e.app.empty()) what += (what.empty() ? L"in " : L" in ") + e.app;
+            if (!what.empty()) out += L"            " + what + L"\r\n";
+            if (!e.summarized)
+                out += e.state == "skipped" ? L"            (not summarized - excluded)\r\n" : L"            (summary pending)\r\n";
+            else
+            {
+                out += L"            " + W(e.brief) + MethodNote(e.method) + L"\r\n";
+                if (detailed && !e.detailedText.empty() && e.detailedText != e.brief)
+                    out += L"            " + W(e.detailedText) + L"\r\n";
+            }
+        }
+        if (!v.get("next_cursor").isNull())
+            out += L"\r\nShowing the most recent " + std::to_wstring(events) + L" events - choose a shorter window to see the rest.\r\n";
+        return out;
+    }
+
+    std::wstring RenderContext(const WarpJson::Value& v, int64_t windowSecs)
+    {
+        const WarpJson::Value& c = v.get("context");
+        const std::string status = c.get("status").asString();
+        std::wstring out = L"Context \x2014 " + WindowLabel(windowSecs) + L"\r\n";
+        if (status == "empty") return out + L"\r\nNo activity was recorded in this period.";
+        if (status == "paused") return out + L"\r\nRecording and summarizing are paused. Resume from the tray menu.";
+        if (status == "unavailable")
+            return out + L"\r\nContext summaries are unavailable (summaries are turned off, or WARP is still starting).";
+        const std::string method = c.get("method").asString();
+        std::wstring meta;
+        if (method == "model" || method == "mixed") meta = L"Written by " + W(c.get("model").asString());
+        else meta = L"Assembled from the item summaries (the model did not write this one)";
+        if (c.get("generated_ms").asInt64(0) > 0) meta += L" at " + LocalTime(c.get("generated_ms").asInt64(0), L"%H:%M");
+        if (c.get("cached").asBool(false)) meta += L" (cached)";
+        out += meta + L"\r\n";
+        if (status == "pending")
+            out += L"\r\nStill summarizing in the background - try again in a minute. Preliminary summary:\r\n";
+        else if (c.get("pending_items").asInt64(0) > 0)
+            out += L"\r\n" + Count(c.get("pending_items").asInt64(0), L"item is", L"items are") +
+                   L" still being summarized; the summary will improve when they are done.\r\n";
+        out += L"\r\nIn brief\r\n  " + W(c.get("brief").asString()) + L"\r\n";
+        out += L"\r\nIn detail\r\n  " + W(c.get("detailed").asString()) + L"\r\n";
+        const auto& items = c.get("items").items();
+        if (!items.empty())
+        {
+            out += L"\r\nBased on " + std::to_wstring(items.size()) + (items.size() == 1 ? L" item" : L" items") + L"\r\n";
+            for (const WarpJson::Value& i : items)
+            {
+                std::wstring use;
+                auto add = [&use](int64_t n, const wchar_t* one, const wchar_t* many)
+                {
+                    if (n <= 0) return;
+                    use += (use.empty() ? L"" : L", ") + (n == 1 ? std::wstring(one) : std::to_wstring(n) + L" " + many);
+                };
+                if (i.get("active_secs").asInt64(0) > 0) use = Duration(i.get("active_secs").asInt64(0));
+                add(i.get("opens").asInt64(0), L"opened", L"opens");
+                add(i.get("edits").asInt64(0), L"edited", L"edits");
+                add(i.get("visits").asInt64(0), L"visited", L"visits");
+                add(i.get("launches").asInt64(0), L"launched", L"launches");
+                out += L"  \x2022 " + KindLabel(i.get("kind").asString()) + L"  \x00B7  " + W(i.get("display").asString());
+                if (!use.empty()) out += L"  (" + use + L")";
+                out += L"\r\n";
+                if (i.get("summary_status").asString() == "ready") out += L"      " + W(i.get("brief").asString()) + L"\r\n";
+                else out += L"      (summary pending)\r\n";
+            }
+        }
+        return out;
+    }
+
+    std::wstring RenderHistory(const WarpJson::Value& v)
+    {
+        const auto& rows = v.get("summaries").items();
+        std::wstring out = L"Context history";
+        if (rows.empty()) return out + L"\r\n\r\nNo context summaries yet. WARP writes one every hour and whenever one is requested.";
+        out += L"  \x00B7  " + Count((int64_t)rows.size(), L"summary", L"summaries") + L", newest first\r\n";
+        std::wstring day;
+        for (const WarpJson::Value& r : rows)
+        {
+            const int64_t s = r.get("start_ms").asInt64(0), e = r.get("end_ms").asInt64(0);
+            const std::wstring d = LocalTime(e, L"%A, %d %B");
+            if (d != day)
+            {
+                out += L"\r\n" + d + L"\r\n";
+                day = d;
+            }
+            const std::string kind = r.get("kind").asString();
+            out += L"\r\n  " + LocalTime(s, L"%H:%M") + L"\x2013" + LocalTime(e, L"%H:%M") + L"   " +
+                   (kind == "hourly" ? L"Hourly digest" : L"On demand") + L"  \x00B7  " + Count(r.get("item_count").asInt64(0), L"item", L"items") +
+                   MethodNote(r.get("method").asString()) + L"\r\n";
+            out += L"            " + W(r.get("brief").asString()) + L"\r\n";
+        }
+        return out;
+    }
+
+    std::wstring RenderSearch(const WarpJson::Value& v, const std::wstring& query, bool detailed)
+    {
+        const auto& rows = v.get("results").items();
+        std::wstring out = L"Search \x201C" + query + L"\x201D";
+        if (rows.empty()) return out + L"\r\n\r\nNo matching items.";
+        out += L"  \x00B7  " + std::to_wstring(rows.size()) + (rows.size() == 1 ? L" result" : L" results") + L"\r\n";
+        for (const WarpJson::Value& r : rows)
+        {
+            const WarpJson::Value& s = r.get("subject");
+            out += L"\r\n  " + KindLabel(s.get("kind").asString()) + L"  \x00B7  " + W(s.get("display").asString()) +
+                   L"   (last used " + LocalTime(s.get("last_seen_ms").asInt64(0), L"%a %d %b %H:%M") + L")\r\n";
+            if (!s.get("locator").asString().empty() && s.get("locator").asString() != s.get("display").asString())
+                out += L"      " + W(s.get("locator").asString()) + L"\r\n";
+            const WarpJson::Value& m = r.get("summary");
+            if (!m.isObject()) out += L"      (summary pending)\r\n";
+            else
+            {
+                out += L"      " + W(m.get("brief").asString()) + MethodNote(m.get("method").asString()) + L"\r\n";
+                if (detailed && m.get("detailed").asString() != m.get("brief").asString())
+                    out += L"      " + W(m.get("detailed").asString()) + L"\r\n";
+            }
+        }
+        return out;
+    }
+
+    std::wstring RenderStatus(const WarpJson::Value& v)
+    {
+        std::wstring out = L"WARP " + W(v.get("version").asString()) + L"  \x00B7  up " + Duration(v.get("uptime_secs").asInt64(0));
+        if (v.get("paused").asBool(false))
+        {
+            const int64_t until = v.get("paused_until").asInt64(0);
+            out += until >= 4102444800LL ? L"  \x00B7  paused" : L"  \x00B7  paused until " + LocalTime(until * 1000, L"%a %H:%M");
+        }
+        else out += L"  \x00B7  recording";
+        out += L"\r\n\r\n";
+
+        const WarpJson::Value& cpu = v.get("cpu");
+        if (cpu.isObject())
+        {
+            if (cpu.get("limited").asBool(false))
+                out += L"Processor: WARP and its workers are limited to one logical processor (#" +
+                       std::to_wstring(cpu.get("processor").asInt64(0)) + L" of " + std::to_wstring(cpu.get("system_processors").asInt64(0)) +
+                       L", " + W(cpu.get("selection").asString()) + L")\r\n";
+            else out += L"Processor: the single-processor limit could not be applied - summarizing is disabled\r\n";
+        }
+
+        const WarpJson::Value& s = v.get("summaries");
+        if (s.isObject())
+        {
+            out += L"Summaries: ";
+            if (!s.get("enabled").asBool(false)) out += L"turned off";
+            else
+            {
+                out += (s.get("model").asString().empty() ? std::wstring(L"no model") : W(s.get("model").asString())) + L" (" +
+                       W(s.get("model_state").asString()) + L")";
+                if (s.get("blocked_on_battery").asBool(false)) out += L", waiting for AC power";
+            }
+            out += L"\r\n   " + std::to_wstring(s.get("summarized").asInt64(0)) + L" written by the model, " +
+                   std::to_wstring(s.get("catalog_hits").asInt64(0)) + L" from the app catalog, " +
+                   std::to_wstring(s.get("fallbacks").asInt64(0)) + L" from metadata, " +
+                   Count(s.get("failures").asInt64(0), L"failure", L"failures") + L", " +
+                   Count(s.get("context_summaries").asInt64(0), L"context summary", L"context summaries") + L"\r\n";
+            out += L"   Queue: " + std::to_wstring(s.get("queued").asInt64(0)) + L" (" + std::to_wstring(s.get("queued_fresh").asInt64(0)) +
+                   L" new, " + std::to_wstring(s.get("queued_backlog").asInt64(0)) + L" backlog)";
+            if (!s.get("current_job").asString().empty()) out += L"  \x00B7  now: " + W(s.get("current_job").asString());
+            out += L"\r\n";
+            if (!s.get("unavailable_reason").asString().empty()) out += L"   Unavailable: " + W(s.get("unavailable_reason").asString()) + L"\r\n";
+            const WarpJson::Value& w = s.get("workers");
+            if (w.get("inference_pid").asInt64(0) || w.get("content_pid").asInt64(0))
+            {
+                out += L"   Workers:";
+                if (w.get("inference_pid").asInt64(0))
+                    out += L" model pid " + std::to_wstring(w.get("inference_pid").asInt64(0)) + L" (" + W(w.get("inference_integrity").asString()) +
+                           L" integrity, peak " + std::to_wstring(w.get("inference_peak_commit_bytes").asInt64(0) >> 20) + L" MB)";
+                if (w.get("content_pid").asInt64(0))
+                    out += L"  content pid " + std::to_wstring(w.get("content_pid").asInt64(0)) + L" (" + W(w.get("content_integrity").asString()) + L" integrity)";
+                out += L"\r\n";
+            }
+            if (!s.get("last_error").asString().empty()) out += L"   Last problem: " + W(s.get("last_error").asString()) + L"\r\n";
+        }
+
+        const WarpJson::Value& st = v.get("store");
+        if (st.isObject())
+            out += L"Storage: " + Count(st.get("subjects").asInt64(0), L"item", L"items") + L", " +
+                   Count(st.get("summaries").asInt64(0), L"summary", L"summaries") + L", " +
+                   Count(st.get("context_summaries").asInt64(0), L"context summary", L"context summaries") + L"  \x00B7  " +
+                   std::to_wstring((st.get("db_bytes").asInt64(0) + st.get("wal_bytes").asInt64(0)) >> 20) + L" MB  \x00B7  kept " +
+                   std::to_wstring(st.get("raw_retention_days").asInt64(0)) + L" days (events) / " +
+                   std::to_wstring(st.get("summary_retention_days").asInt64(0)) + L" days (summaries)\r\n";
+
+        const WarpJson::Value& cap = v.get("capture");
+        if (cap.isObject())
+        {
+            auto mark = [](bool enabled, bool ok) { return !enabled ? std::wstring(L"off") : ok ? std::wstring(L"\x2713") : std::wstring(L"\x2717"); };
+            const WarpJson::Value& f = cap.get("files");
+            const WarpJson::Value& l = cap.get("launches");
+            const WarpJson::Value& web = cap.get("web");
+            out += L"Capture: files " + mark(f.get("enabled").asBool(false), f.get("etw_running").asBool(false) || f.get("usn_running").asBool(false)) +
+                   L"  \x00B7  launches " + mark(l.get("enabled").asBool(false), l.get("etw_running").asBool(false)) +
+                   L"  \x00B7  web " + mark(web.get("enabled").asBool(false), web.get("running").asBool(false) && web.get("uia_available").asBool(false)) +
+                   L" (" + Count(web.get("page_texts").asInt64(0), L"page read", L"pages read") + L")" +
+                   L"  \x00B7  focus " + mark(cap.get("focus_enabled").asBool(false), true) + L"\r\n";
+        }
+        const WarpJson::Value& p = v.get("presence");
+        if (p.isObject()) out += L"Presence: " + W(p.get("state").asString()) + L"\r\n";
+        out += L"\r\nTick \"Raw JSON\" for every detail.";
+        return out;
+    }
+
+    int64_t SelectedWindowSecs()
+    {
+        const int sel = (int)SendMessageW(g_hWindowCombo, CB_GETCURSEL, 0, 0);
+        return sel >= 0 && sel < (int)(sizeof(kWindows) / sizeof(kWindows[0])) ? kWindows[sel].secs : kWindows[kDefaultWindow].secs;
+    }
+
+    // "kinds": the checked item types (all when none is checked).
+    void WriteKinds(WarpJson::Writer& w)
+    {
+        const struct { HWND h; const char* kind; } boxes[] = {
+            { g_hChkDocs, "document" }, { g_hChkImages, "image" }, { g_hChkApps, "app" }, { g_hChkWeb, "web" } };
+        int checked = 0;
+        for (const auto& b : boxes) if (SendMessageW(b.h, BM_GETCHECK, 0, 0) == BST_CHECKED) ++checked;
+        w.Key("kinds").BeginArray();
+        for (const auto& b : boxes)
+            if (!checked || SendMessageW(b.h, BM_GETCHECK, 0, 0) == BST_CHECKED) w.String(std::string(b.kind));
+        w.EndArray();
+    }
+}
+
+void SendApiQuery(HWND hWnd, const std::string& jsonRequest, ResultRenderer render, const wchar_t* busyText)
+{
+    const bool raw = !render || SendMessageW(g_hChkRaw, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    SendMessageW(g_hResponse, WM_SETFONT, (WPARAM)g_hFontUI, FALSE);
+    SetWindowTextW(g_hResponse, busyText ? busyText : L"Working...");
+    std::thread([hWnd, jsonRequest, render, raw]() {
+        std::wstring text;
+        bool mono = false;
+        if (!g_subsystemsUp.load())
+            text = L"WARP is still starting up - try again in a moment.";
+        else
+        {
+            const std::string response = g_api.Handle(jsonRequest, ApiClient::InProcess());
+            const WarpJson::ParseResult pr = WarpJson::Parse(response);
+            if (raw || !pr.ok)
+            {
+                text = W(AnnotateTimestamps(PrettyJson(response)));
+                mono = true;
+            }
+            else if (!pr.value.get("ok").asBool(false))
+                text = L"Error: " + W(pr.value.get("error").get("message").asString()) + L" (" +
+                       W(pr.value.get("error").get("code").asString()) + L")";
+            else
+                text = render(pr.value);
+        }
+        wchar_t* copy = new wchar_t[text.size() + 1];
+        wmemcpy(copy, text.c_str(), text.size() + 1);
+        if (!PostMessageW(hWnd, WM_QUERY_RESULT, mono ? 1 : 0, (LPARAM)copy)) delete[] copy;
     }).detach();
 }
 
-void OnQueryButton(HWND hWnd, int id)
+void OnViewButton(HWND hWnd, int id)
 {
-    // Build the types array from checkbox state
-    std::string types;
+    const int64_t secs = SelectedWindowSecs();
+    const bool detailed = SendMessageW(g_hChkDetailed, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    std::string req;
+    WarpJson::Writer w(req);
+    if (id == IDB_SHOW_ACTIVITY)
     {
-        bool chkFile = (SendMessageW(g_hChkFile, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        bool chkApp  = (SendMessageW(g_hChkAppLaunch, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        bool chkFocus = (SendMessageW(g_hChkAppFocus, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        bool chkBrowse = (SendMessageW(g_hChkBrowsing, BM_GETCHECK, 0, 0) == BST_CHECKED);
-
-        // If none checked, default to all
-        if (!chkFile && !chkApp && !chkFocus && !chkBrowse)
+        w.BeginObject().KV("op", "QueryActivity").KV("window_secs", secs).KV("limit", 400).KV("include_detailed", detailed);
+        WriteKinds(w);
+        w.EndObject();
+        SendApiQuery(hWnd, req, [secs, detailed](const WarpJson::Value& v) { return RenderActivity(v, secs, detailed); },
+                     L"Loading activity...");
+    }
+    else if (id == IDB_SUMMARIZE_CONTEXT)
+    {
+        w.BeginObject().KV("op", "GetContextSummary").KV("window_secs", secs).KV("wait_ms", 120000).KV("include_items", true);
+        WriteKinds(w);
+        w.EndObject();
+        SendApiQuery(hWnd, req, [secs](const WarpJson::Value& v) { return RenderContext(v, secs); },
+                     L"Summarizing this period...\r\n\r\nA new summary can take a minute or two: the model runs on a single processor core.");
+    }
+    else if (id == IDB_CONTEXT_HISTORY)
+    {
+        w.BeginObject().KV("op", "ListContextSummaries").KV("window_secs", (std::max<int64_t>)(secs, 86400)).KV("limit", 200).EndObject();
+        SendApiQuery(hWnd, req, [](const WarpJson::Value& v) { return RenderHistory(v); }, L"Loading context history...");
+    }
+    else if (id == IDB_SEARCH)
+    {
+        wchar_t buf[300] = {};
+        GetWindowTextW(g_hEditSearch, buf, 300);
+        std::wstring q = buf;
+        while (!q.empty() && iswspace(q.back())) q.pop_back();
+        while (!q.empty() && iswspace(q.front())) q.erase(q.begin());
+        if (q.empty())
         {
-            chkFile = chkApp = chkFocus = chkBrowse = true;
+            SetWindowTextW(g_hResponse, L"Type a name or a topic to search for.");
+            return;
         }
-
-        types = ",\"types\":[";
-        bool first = true;
-        if (chkFile)   { if (!first) types += ","; types += "\"file\"";       first = false; }
-        if (chkApp)    { if (!first) types += ","; types += "\"app_launch\""; first = false; }
-        if (chkFocus)  { if (!first) types += ","; types += "\"app_focus\"";  first = false; }
-        if (chkBrowse) { if (!first) types += ","; types += "\"browsing\"";   first = false; }
-        types += "]";
+        w.BeginObject().KV("op", "SearchActivity").KV("query", q).KV("limit", 50);
+        WriteKinds(w);
+        w.EndObject();
+        SendApiQuery(hWnd, req, [q, detailed](const WarpJson::Value& v) { return RenderSearch(v, q, detailed); }, L"Searching...");
     }
-
-    std::string request;
-    switch (id)
-    {
-    case IDB_QUERY_15M:     request = "{\"window\":\"15m\"" + types + "}"; break;
-    case IDB_QUERY_30M:     request = "{\"window\":\"30m\"" + types + "}"; break;
-    case IDB_QUERY_1H:      request = "{\"window\":\"1h\""  + types + "}"; break;
-    case IDB_QUERY_2H:      request = "{\"window\":\"2h\""  + types + "}"; break;
-    case IDB_QUERY_6H:      request = "{\"window\":\"6h\""  + types + "}"; break;
-    case IDB_QUERY_24H:     request = "{\"window\":\"24h\"" + types + "}"; break;
-    case IDB_QUERY_7D:      request = "{\"window\":\"7d\""  + types + "}"; break;
-    case IDB_QUERY_15D:     request = "{\"window\":\"15d\"" + types + "}"; break;
-    case IDB_QUERY_30D:     request = "{\"window\":\"30d\"" + types + "}"; break;
-    case IDB_QUERY_DEFAULT: request = "{" + types.substr(1) + "}";              break;
-    case IDB_QUERY_CUSTOM:
-    {
-        wchar_t buf[64] = {};
-        GetWindowTextW(g_hEditSeconds, buf, 64);
-        int secs = _wtoi(buf);
-        if (secs <= 0) secs = 300;
-        request = "{\"seconds\":" + std::to_string(secs) + types + "}";
-        break;
-    }
-    default: return;
-    }
-
-    SendApiQuery(hWnd, request);
+    else if (id == IDB_SHOW_STATUS)
+        SendApiQuery(hWnd, "{\"op\":\"GetStatus\"}", [](const WarpJson::Value& v) { return RenderStatus(v); }, L"Reading status...");
 }
 
 // =================================================================
@@ -1353,7 +1566,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         else if (wmId == IDM_TRAY_STATUS)
         {
             RestoreFromTray(hWnd);
-            SendApiQuery(hWnd, "{\"op\":\"GetStatus\"}");
+            OnViewButton(hWnd, IDB_SHOW_STATUS);
         }
         else if (wmId == IDM_TRAY_PAUSE_1H)
             SetCapturePaused((int64_t)time(nullptr) + 3600);
@@ -1386,62 +1599,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         }
         else if (wmId == IDM_TRAY_PURGE_ALL)
             ClearHistory(hWnd);
-        else if (wmId >= IDB_QUERY_15M && wmId <= IDB_QUERY_CUSTOM)
-            OnQueryButton(hWnd, wmId);
+        else if (wmId == IDB_SHOW_ACTIVITY || wmId == IDB_SUMMARIZE_CONTEXT || wmId == IDB_CONTEXT_HISTORY ||
+                 wmId == IDB_SEARCH || wmId == IDB_SHOW_STATUS)
+            OnViewButton(hWnd, wmId);
         else if (wmId == IDB_TOGGLE_THEME)
             ToggleTheme(hWnd);
         else if (wmId == IDB_CLEAR_HISTORY)
             ClearHistory(hWnd);
-        else if (wmId == IDB_INFER_TOP || wmId == IDB_INFER_LOOKUP)
-            OnInferenceButton(hWnd, wmId);
-        else if (wmId == IDB_RECENT_CONTEXT)
-        {
-            // Read current category + window from the dropdowns and
-            // forward them to ContextInference; defaults are "all" /
-            // 15 minutes.
-            int catSel = (int)SendMessageW(g_hCtxCategoryCombo, CB_GETCURSEL, 0, 0);
-            const char* cat = "all";
-            if      (catSel == 1) cat = "files";
-            else if (catSel == 2) cat = "websites";
-            else if (catSel == 3) cat = "apps";
-            int winSel = (int)SendMessageW(g_hCtxWindowCombo, CB_GETCURSEL, 0, 0);
-            // Index mapping must match CreateUIControls dropdown order.
-            static const long long kWinSecs[] = {
-                300, 900, 1800, 3600, 7200, 21600, 86400,
-                604800, 1296000, 2592000
-            };
-            long long winSecs = 900; // default 15 min
-            if (winSel >= 0 && winSel < (int)(sizeof(kWinSecs)/sizeof(kWinSecs[0])))
-                winSecs = kWinSecs[winSel];
-            std::string req = std::string("{\"op\":\"GetRecentContext\",\"category\":\"")
-                            + cat
-                            + "\",\"window_seconds\":"
-                            + std::to_string(winSecs)
-                            + "}";
-            SendApiQuery(hWnd, req);
-        }
-        else if (wmId == IDB_CONTEXT_HISTORY)
-        {
-            int catSel = (int)SendMessageW(g_hCtxCategoryCombo, CB_GETCURSEL, 0, 0);
-            const char* cat = "all";
-            if      (catSel == 1) cat = "files";
-            else if (catSel == 2) cat = "websites";
-            else if (catSel == 3) cat = "apps";
-            int winSel = (int)SendMessageW(g_hCtxWindowCombo, CB_GETCURSEL, 0, 0);
-            static const long long kWinSecs[] = {
-                300, 900, 1800, 3600, 7200, 21600, 86400,
-                604800, 1296000, 2592000
-            };
-            long long winSecs = 900;
-            if (winSel >= 0 && winSel < (int)(sizeof(kWinSecs)/sizeof(kWinSecs[0])))
-                winSecs = kWinSecs[winSel];
-            std::string req = std::string("{\"op\":\"GetRecentContexts\",\"count\":10,\"category\":\"")
-                            + cat
-                            + "\",\"window_seconds\":"
-                            + std::to_string(winSecs)
-                            + "}";
-            SendApiQuery(hWnd, req);
-        }
         else
             return DefWindowProc(hWnd, message, wParam, lParam);
     }
@@ -1452,6 +1616,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         wchar_t* text = (wchar_t*)lParam;
         if (text)
         {
+            SendMessageW(g_hResponse, WM_SETFONT, (WPARAM)(wParam ? g_hFontMono : g_hFontUI), FALSE);
             SetWindowTextW(g_hResponse, text);
             delete[] text;
         }
@@ -1487,7 +1652,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             SetBkColor(hdc, g_theme.response);
             return (LRESULT)g_hBrResponse;
         }
-        // Custom seconds edit and inference edits
+        // Search box
         SetTextColor(hdc, g_theme.text);
         SetBkColor(hdc, g_theme.panel);
         return (LRESULT)g_hBrPanel;
@@ -1519,8 +1684,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_GETMINMAXINFO:
     {
         LPMINMAXINFO mmi = (LPMINMAXINFO)lParam;
-        mmi->ptMinTrackSize.x = 800;
-        mmi->ptMinTrackSize.y = 500;
+        mmi->ptMinTrackSize.x = 760;
+        mmi->ptMinTrackSize.y = 480;
     }
     break;
 
@@ -1623,6 +1788,8 @@ void UpdateTrayTip()
         if (cfg.captureAppLaunch && !ls.etwRunning) problems += L" launches";
         if (!g_store.IsOpen()) problems += L" storage";
         if (ss.dropped > 0 && ss.queueDepth > 10000) problems += L" backlog";
+        if (!g_cpu.applied) problems += L" cpu-limit";
+        else if (cfg.summariesEnabled && g_engine.GetStatus().modelState == "unavailable") problems += L" summaries";
         tip = problems.empty() ? L"WARP - recording your activity" : L"WARP - degraded:" + problems;
     }
     if (tip.size() >= 127) tip.resize(127);
@@ -1696,7 +1863,7 @@ void ClearHistory(HWND hWnd)
     int result = MessageBoxW(hWnd,
         L"Are you sure you want to clear all activity history?\n\n"
         L"This permanently and securely deletes everything WARP has recorded "
-        L"(raw events, per-item history, work threads and summaries).",
+        L"(activity, item summaries and context summaries).",
         L"WARP - Clear History",
         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
 
@@ -1704,11 +1871,9 @@ void ClearHistory(HWND hWnd)
     {
         SetWindowTextW(g_hResponse, L"Clearing...");
         std::thread([hWnd]() {
-            // PRIV-4: context history first (epoch-safe), then a secure wipe on the writer thread
-            // (secure_delete + WAL truncate + VACUUM) so no in-flight event can resurrect anything.
-            g_contextInference.ClearHistory();
+            // PRIV-4: a secure wipe on the writer thread (secure_delete + WAL truncate + VACUUM); the
+            // summary engine drops its queue and in-flight work (OnClearAll), so nothing is resurrected.
             bool ok = g_store.ClearAll();
-            g_contextInference.ClearHistory();
             const wchar_t* msg = ok ? L"Activity history cleared." : L"Clearing failed - see the log for details.";
             size_t n = wcslen(msg) + 1;
             wchar_t* copy = new wchar_t[n];
@@ -1727,7 +1892,9 @@ void PurgeRecent(HWND hWnd, int64_t seconds, const wchar_t* label)
     std::string req = "{\"op\":\"Purge\",\"start\":" + std::to_string(now - (std::max<int64_t>)(1, seconds)) +
                       ",\"end\":" + std::to_string(now + 60) + "}";
     RestoreFromTray(hWnd);
-    SendApiQuery(hWnd, req);
+    SendApiQuery(hWnd, req, [](const WarpJson::Value& v) {
+        return L"Deleted " + std::to_wstring(v.get("rows_deleted").asInt64(0)) + L" records and the summaries that depended on them.";
+    }, L"Deleting...");
 }
 
 // Applies the effective pause state (user pause / policy) to every capture source.
@@ -1805,6 +1972,7 @@ void ApplyPauseState()
     g_launch.SetPaused(paused);
     g_web.SetPaused(paused);
     g_focus.SetPaused(paused);
+    g_engine.SetPaused(paused);                 // also abandons the summary being written
     WARP_LOG_INFO("main", "capture %s", paused ? "paused" : "resumed");
 }
 
@@ -1867,23 +2035,6 @@ namespace
     }
 
     bool g_taskInstalled = false;
-
-    // SEC-1: models load from the install directory. The per-user copy is accepted only when
-    // WARP runs unelevated - an elevated process must never parse model files a standard user
-    // can replace.
-    std::wstring ModelsDir()
-    {
-        std::wstring exeModels = ExeDir() + L"\\models";
-        DWORD attr = GetFileAttributesW(exeModels.c_str());
-        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) return exeModels;
-        if (!IsElevated())
-        {
-            std::wstring user = g_dataDir + L"\\models";
-            attr = GetFileAttributesW(user.c_str());
-            if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) return user;
-        }
-        return std::wstring();
-    }
 
     // Which document is a focus session about (gap analysis §5.3, APP-5, WEB-8)?
     //   browser   -> the page WebCapture last read for that window (canonical URL / doc id),
@@ -1968,7 +2119,8 @@ namespace
         w.Key("web").BeginObject().KV("enabled", cfg.captureWeb).KV("running",wb.running).KV("uia_available",wb.uiaAvailable)
          .KV("pages", wb.pages).KV("private_dropped", wb.privateDropped)
          .KV("excluded_dropped", wb.excludedDropped).KV("uia_requests", wb.uiaRequests).KV("uia_timeouts", wb.uiaTimeouts)
-         .KV("uia_failures", wb.uiaFailures).KV("last_event_ms", wb.lastEventMs).EndObject();
+         .KV("uia_failures", wb.uiaFailures).KV("page_texts", wb.pageTexts).KV("page_text_failures", wb.pageTextFailures)
+         .KV("last_event_ms", wb.lastEventMs).EndObject();
         w.KV("focus_enabled", cfg.captureFocus);
         w.EndObject();
         PresenceSnapshot ps = PresenceMonitor::Instance().GetSnapshot();
@@ -1977,10 +2129,15 @@ namespace
          .KV("on_battery", ps.onBattery);
         if (full) w.KV("media_playing", ps.mediaPlaying).KV("mic_in_use", ps.micInUse).KV("camera_in_use", ps.cameraInUse);
         w.EndObject();
-        w.Key("models").BeginObject().KV("embedding_loaded", g_contextInference.IsModelLoaded())
-         .KV("llm_enabled", cfg.llmEnabled).KV("context_model_enabled", cfg.contextModelEnabled)
-         .KV("llm_available", g_llmSummarizer.IsAvailable())
-         .KV("llm_resident", g_llmSummarizer.IsLoaded()).EndObject();
+        // The single-processor limit (WARP and its workers) as it is in force right now.
+        DWORD_PTR live = 0;
+        const bool single = CpuLimit::Verify(&live);
+        char mask[32];
+        sprintf_s(mask, "0x%llx", (unsigned long long)live);
+        w.Key("cpu").BeginObject().KV("limited", g_cpu.applied && single).KV("processor", (int64_t)g_cpu.index)
+         .KV("group", (int64_t)g_cpu.group).KV("affinity_mask", mask).KV("efficiency_class", (int64_t)g_cpu.efficiencyClass)
+         .KV("heterogeneous", g_cpu.heterogeneous).KV("system_processors", (int64_t)g_cpu.systemProcessors)
+         .KV("selection", g_cpu.reason).EndObject();
         if (full) w.KV("data_dir", g_dataDir);
         w.KV("elevated", IsElevated()).KV("headless", g_headless).KV("logon_task_installed", g_taskInstalled);
     }
@@ -1992,10 +2149,17 @@ void StartSubsystems()
     WarpSettings cfg = Settings::Instance().Get();
     g_taskInstalled = Installer::IsTaskInstalled();
 
-    // ---- storage (single writer, entity + history sinks) ----
-    g_store.AddSink(&g_entities);
-    g_store.AddSink(&g_history);
-    g_store.SetRetention(cfg.rawRetentionDays, cfg.entityRetentionDays);
+    // ---- app catalog (shipped summaries of known apps, embedded as RCDATA) ----
+    std::vector<std::string> catalogProblems;
+    if (!AppCatalog::LoadEmbedded(catalogProblems)) WARP_LOG_ERROR("main", "the app catalog could not be loaded");
+    for (size_t i = 0; i < catalogProblems.size() && i < 20; ++i)
+        WARP_LOG_WARN("main", "app catalog: %s", catalogProblems[i].c_str());
+    WARP_LOG_INFO("main", "app catalog: %zu apps (version %d)", AppCatalog::Count(), AppCatalog::Version());
+
+    // ---- storage (single writer; the summary engine listens to subject signals) ----
+    g_store.AddSink(&g_engine);
+    g_store.SetRetention(cfg.rawRetentionDays, cfg.summaryRetentionDays);
+    g_engine.UpdateConfig(EngineConfigFrom(cfg));
     const std::wstring dbPath = GetDatabasePath();
     if (cfg.encryptDataDir)
     {
@@ -2060,24 +2224,14 @@ void StartSubsystems()
         }, true))
         WARP_LOG_WARN("main", "print capture unavailable: %S", g_print.Status().c_str());
 
-    // ---- intelligence ----
-    const std::wstring modelsDir = ModelsDir();
-    g_contextInference.Init(modelsDir);                 // empty => deterministic only
-    g_contextInference.SetEntityStore(&g_entities);
-    g_contextInference.SetHistoryEngine(&g_history);
-    g_contextInference.SetPresenceProvider([]() { return PresenceName(); });
-    // PERF-1 / INTEL-6: the LLM refiner is opt-in (LlmEnabled); nothing is loaded otherwise.
-    if ((cfg.llmEnabled || cfg.contextModelEnabled) && g_llmSummarizer.Init(modelsDir))
-        g_contextInference.SetLlmSummarizer(&g_llmSummarizer);
-    WARP_LOG_INFO("main", "models: embedding=%d llm=%d (dir=%S)", g_contextInference.IsModelLoaded() ? 1 : 0,
-                  g_llmSummarizer.IsAvailable() ? 1 : 0, modelsDir.c_str());
+    // ---- summaries (Qwen3.5 in sandboxed, single-processor worker processes) ----
+    g_engine.Start(&g_store, EngineConfigFrom(cfg));
 
     // ---- consumer API ----
     ApiServer::Deps deps;
     deps.store = &g_store;
-    deps.entities = &g_entities;
-    deps.history = &g_history;
-    deps.context = &g_contextInference;
+    deps.engine = &g_engine;
+    deps.presence = []() { return PresenceName(); };
     deps.statusProvider = [](WarpJson::Writer& w, bool full) { WriteStatus(w, full); };
     deps.setPaused = [](int64_t untilUtc) {
         bool ok = Settings::Instance().SetPausedUntil(untilUtc);
@@ -2107,6 +2261,18 @@ void StartUiSubsystems()
         g_store.RecordBrowse(std::move(r));
     });
     g_web.SetEpisodeCallback([](EpisodeRecord&& r) { g_store.RecordPageEpisode(std::move(r)); });
+    // Text of a page that stayed in the foreground: summarized in memory, never stored.
+    g_web.SetPageTextCallback([](WebCapture::PageTextInfo&& p) {
+        PageText t;
+        t.url = std::move(p.url);
+        t.docId = std::move(p.docId);
+        t.title = std::move(p.title);
+        t.host = std::move(p.host);
+        t.browser = std::move(p.browser);
+        t.text = std::move(p.text);
+        t.capturedMs = p.capturedMs;
+        g_engine.SubmitPageText(std::move(t));
+    });
     if (cfg.captureWeb) g_web.Start();
 
     g_focus.SetDocResolver(&ResolveDoc);
@@ -2117,7 +2283,6 @@ void StartUiSubsystems()
     });
     if (cfg.captureFocus) g_focus.Start();
 
-    g_contextInference.Start(&g_store, &g_focus);
     g_subsystemsUp = true;
     g_capturePausedApplied = false;
     ApplyPauseState();
@@ -2138,7 +2303,16 @@ void StartUiSubsystems()
                 // event, file sources are reconciled by Heartbeat, retention and log level here.
                 Settings::Instance().Load();
                 const WarpSettings live = Settings::Instance().Get();
-                g_store.SetRetention(live.rawRetentionDays, live.entityRetentionDays);
+                g_store.SetRetention(live.rawRetentionDays, live.summaryRetentionDays);
+                g_engine.UpdateConfig(EngineConfigFrom(live));
+                // The single-processor limit must stay in force (another tool may have changed the affinity).
+                DWORD_PTR liveMask = 0;
+                if (g_cpu.applied && (!CpuLimit::Verify(&liveMask) || liveMask != g_cpu.mask))
+                {
+                    WARP_LOG_WARN("main", "processor affinity changed to 0x%llx; restoring 0x%llx",
+                                  (unsigned long long)liveMask, (unsigned long long)g_cpu.mask);
+                    CpuLimit::ApplyMask(g_cpu.mask);
+                }
                 Log::SetMinLevel((Log::Level)(std::max)(0, (std::min)(3, live.logLevel)));
                 g_files.Heartbeat();
                 g_launch.Heartbeat();
@@ -2159,113 +2333,6 @@ void StartUiSubsystems()
     PostMessageW(g_hWnd, WM_APP_READY, 0, 0);
 }
 
-void OnInferenceButton(HWND hWnd, int id)
-{
-    if (id == IDB_INFER_TOP)
-    {
-        wchar_t buf[32] = {};
-        GetWindowTextW(g_hEditInferTopN, buf, 32);
-        int topN = _wtoi(buf);
-        if (topN <= 0) topN = 50;
-        if (topN > 1000) topN = 1000;
-
-        bool wantFile = (SendMessageW(g_hChkInferFile, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        bool wantApp  = (SendMessageW(g_hChkInferApp,  BM_GETCHECK, 0, 0) == BST_CHECKED);
-        bool wantUrl  = (SendMessageW(g_hChkInferUrl,  BM_GETCHECK, 0, 0) == BST_CHECKED);
-        int checked = (wantFile ? 1 : 0) + (wantApp ? 1 : 0) + (wantUrl ? 1 : 0);
-        std::string type;
-        if (checked == 1) type = wantFile ? "file" : (wantApp ? "app" : "url");
-
-        // RANK-4: ranked by decayed engagement (TopEntities) instead of scanning the change feed.
-        std::string request = "{\"op\":\"TopEntities\",\"limit\":" + std::to_string(checked == 2 ? topN * 2 : topN) +
-                              (type.empty() ? std::string() : ",\"type\":\"" + type + "\"") + "}";
-        SetWindowTextW(g_hResponse, L"Querying inferences...");
-
-        struct InferFilter { bool file; bool app; bool url; int topN; };
-        InferFilter* pf = new InferFilter{ wantFile || checked == 0, wantApp || checked == 0, wantUrl || checked == 0, topN };
-        std::string* req = new std::string(request);
-
-        std::thread([hWnd, req, pf]() {
-            std::string response = g_subsystemsUp.load()
-                ? g_api.Handle(*req, ApiClient::InProcess())
-                : std::string();
-            delete req;
-
-            std::string output;
-            WarpJson::ParseResult pr = WarpJson::Parse(response);
-            if (!pr.ok || !pr.value.get("ok").asBool(false))
-            {
-                output = response.empty() ? "WARP is still starting up - try again in a moment.\r\n" : response;
-            }
-            else
-            {
-                std::vector<const WarpJson::Value*> rows;
-                for (const WarpJson::Value& v : pr.value.get("results").items())
-                {
-                    const std::string& t = v.get("entity_type").asString();
-                    if ((t == "file" && pf->file) || (t == "app" && pf->app) || (t == "url" && pf->url))
-                        rows.push_back(&v);
-                    if ((int)rows.size() >= pf->topN) break;
-                }
-                output += "Top " + std::to_string(rows.size()) + " entities by engagement "
-                          "(score = percentile within type, decayed at query time)\r\n";
-                output += std::string(78, '-') + "\r\n";
-                char line[512];
-                auto stamp = [](int64_t t) -> std::string {
-                    if (t <= 0) return std::string();
-                    time_t tt = (time_t)t;
-                    struct tm tmBuf;
-                    localtime_s(&tmBuf, &tt);
-                    char ts[64];
-                    strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmBuf);
-                    return ts;
-                };
-                for (size_t i = 0; i < rows.size(); ++i)
-                {
-                    const WarpJson::Value& r = *rows[i];
-                    sprintf_s(line, sizeof(line), "%3d. [%s] score=%.2f  opens 7d=%lld  active 7d=%lld min  days=%lld\r\n",
-                              (int)(i + 1), r.get("entity_type").asString().c_str(), r.get("score").asDouble(),
-                              (long long)r.get("open_count_7d").asInt64(), (long long)(r.get("active_secs_7d").asInt64() / 60),
-                              (long long)r.get("distinct_days").asInt64());
-                    output += line;
-                    std::string display = r.get("display_name").asString();
-                    output += "     " + (display.empty() ? r.get("entity_key").asString() : display) + "\r\n";
-                    std::string reasons;
-                    for (const std::string& s : r.get("reasons").asStringArray()) reasons += (reasons.empty() ? "" : " | ") + s;
-                    if (!reasons.empty()) output += "     " + reasons + "\r\n";
-                    std::string lo = stamp(r.get("last_open_ts").asInt64()), le = stamp(r.get("last_edit_ts").asInt64());
-                    if (!lo.empty() || !le.empty())
-                        output += "     " + (lo.empty() ? std::string() : "last_open=" + lo + "  ") + (le.empty() ? std::string() : "last_edit=" + le) + "\r\n";
-                    output += "\r\n";
-                }
-                if (rows.empty()) output += "(No entities match the selected types yet.)\r\n";
-            }
-            delete pf;
-
-            int wlen = MultiByteToWideChar(CP_UTF8, 0, output.c_str(), -1, nullptr, 0);
-            wchar_t* wResult = new wchar_t[wlen];
-            MultiByteToWideChar(CP_UTF8, 0, output.c_str(), -1, wResult, wlen);
-            PostMessageW(hWnd, WM_QUERY_RESULT, 0, (LPARAM)wResult);
-        }).detach();
-    }
-    else if (id == IDB_INFER_LOOKUP)
-    {
-        wchar_t pathBuf[1024] = {};
-        GetWindowTextW(g_hEditInferPath, pathBuf, 1024);
-        if (pathBuf[0] == L'\0')
-        {
-            SetWindowTextW(g_hResponse, L"Enter a file path, exe path, or URL to look up.");
-            return;
-        }
-        // Scored lookup with reasons and the current-thread boost (API v2), built with the JSON writer.
-        std::string request;
-        WarpJson::Writer w(request);
-        w.BeginObject().KV("op", "ScoreEntities").Key("keys").BeginArray().String(std::wstring(pathBuf)).EndArray()
-         .KV("context", "current").EndObject();
-        SendApiQuery(hWnd, request);
-    }
-}
-
 void StopSubsystems()
 {
     if (g_stopping.exchange(true)) return;
@@ -2276,8 +2343,7 @@ void StopSubsystems()
     if (g_supervisorThread.joinable()) g_supervisorThread.join();   // no heartbeat races the shutdown
     if (g_supervisorStop) { CloseHandle(g_supervisorStop); g_supervisorStop = nullptr; }
 
-    g_contextInference.Stop();
-    g_llmSummarizer.Stop();
+    g_engine.Stop();                                         // wakes API callers waiting for a summary; stops the workers
     g_api.Stop();
     g_focus.Stop();                                          // emits the open focus session
     g_web.Stop();

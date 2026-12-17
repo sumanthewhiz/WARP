@@ -6,6 +6,7 @@
 #include <UIAutomation.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <climits>
 #include <cwchar>
 #include <deque>
@@ -557,6 +558,293 @@ AddressBarReader::Result AddressBarReader::Probe(HWND root, const std::atomic<bo
     return r;
 }
 
+std::wstring AddressBarReader::BareHost(const std::wstring& host)
+{
+    std::wstring h = LowerCopy(host);
+    if (StartsWith(h, L"www.")) h.erase(0, 4);
+    return h;
+}
+
+std::wstring AddressBarReader::UrlHost(const std::wstring& url)
+{
+    const size_t sep = url.find(L"://");
+    if (sep == std::wstring::npos) return std::wstring();
+    const std::wstring scheme = LowerCopy(url.substr(0, sep));
+    if (scheme != L"http" && scheme != L"https") return std::wstring();
+    size_t begin = sep + 3;
+    size_t end = url.find_first_of(L"/?#", begin);
+    if (end == std::wstring::npos) end = url.size();
+    const size_t at = url.rfind(L'@', end);
+    if (at != std::wstring::npos && at >= begin && at < end) begin = at + 1;
+    if (begin < end && url[begin] == L'[')
+    {
+        const size_t close = url.find(L']', begin);
+        if (close != std::wstring::npos && close < end) end = close + 1;
+    }
+    else
+    {
+        const size_t colon = url.find(L':', begin);
+        if (colon != std::wstring::npos && colon < end) end = colon;
+    }
+    return BareHost(url.substr(begin, end - begin));
+}
+
+std::vector<size_t> AddressBarReader::PageDocumentOrder(const std::vector<PageDocument>& documents)
+{
+    std::vector<size_t> order;
+    bool anyMatch = false;
+    for (size_t i = 0; i < documents.size(); ++i)
+    {
+        if (!documents[i].onScreen || documents[i].area <= 0) continue;
+        order.push_back(i);
+        anyMatch = anyMatch || documents[i].hostMatch;
+    }
+    if (anyMatch)
+        order.erase(std::remove_if(order.begin(), order.end(), [&](size_t i) { return !documents[i].hostMatch; }), order.end());
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return documents[a].area > documents[b].area; });
+    if (!anyMatch && order.size() > 1) order.resize(1);
+    return order;
+}
+
+namespace
+{
+    bool HasVisibleText(const std::wstring& s)
+    {
+        for (wchar_t c : s)
+        {
+            if (!IsBlank(c) && !IsInvisible(c)) return true;
+        }
+        return false;
+    }
+
+    bool IsTimeout(HRESULT hr)
+    {
+        return hr == UIA_E_TIMEOUT || hr == RPC_E_TIMEOUT || hr == HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    }
+
+    struct DocumentRead
+    {
+        enum class Source { None, Pattern, Names, Cancelled } source = Source::None;
+        bool hasPattern = false;
+        bool timedOut = false;
+    };
+
+    // Text of one document: its TextPattern, else the names of its text, link and list-item elements
+    // (a bounded pre-order walk within the read's time budget).
+    DocumentRead ReadDocument(IUIAutomationElement* doc, IUIAutomationTreeWalker* walker, size_t maxChars,
+                              ULONGLONG started, const std::atomic<bool>* cancel, std::wstring& text)
+    {
+        DocumentRead r;
+        text.clear();
+        ComPtr<IUIAutomationTextPattern> pattern;
+        HRESULT hr = doc->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(pattern.GetAddressOf()));
+        r.timedOut = IsTimeout(hr);
+        if (SUCCEEDED(hr) && pattern)
+        {
+            r.hasPattern = true;
+            ComPtr<IUIAutomationTextRange> range;
+            hr = pattern->get_DocumentRange(range.GetAddressOf());
+            r.timedOut = r.timedOut || IsTimeout(hr);
+            if (SUCCEEDED(hr) && range)
+            {
+                BSTR b = nullptr;
+                hr = range->GetText(static_cast<int>((std::min<size_t>)(maxChars, 200000)), &b);
+                r.timedOut = r.timedOut || IsTimeout(hr);
+                if (SUCCEEDED(hr) && b)
+                {
+                    text.assign(b, SysStringLen(b));
+                    SysFreeString(b);
+                }
+            }
+        }
+        if (HasVisibleText(text))
+        {
+            r.source = DocumentRead::Source::Pattern;
+            return r;
+        }
+        text.clear();
+
+        std::vector<ComPtr<IUIAutomationElement>> stack;
+        stack.push_back(doc);
+        int visited = 0;
+        while (!stack.empty() && text.size() < maxChars && visited < kMaxNodes * 4)
+        {
+            if (Cancelled(cancel))
+            {
+                text.clear();
+                r.source = DocumentRead::Source::Cancelled;
+                return r;
+            }
+            if (GetTickCount64() - started > kWalkBudgetMs * 2) break;
+            ComPtr<IUIAutomationElement> el = stack.back();
+            stack.pop_back();
+            ++visited;
+            CONTROLTYPEID t = 0;
+            if (SUCCEEDED(el->get_CurrentControlType(&t)) && (t == UIA_TextControlTypeId || t == UIA_HyperlinkControlTypeId ||
+                                                             t == UIA_ListItemControlTypeId))
+            {
+                BSTR name = nullptr;
+                if (SUCCEEDED(el->get_CurrentName(&name)) && name)
+                {
+                    const UINT len = SysStringLen(name);
+                    if (len > 0)
+                    {
+                        if (!text.empty()) text.push_back(L'\n');
+                        text.append(name, len);
+                    }
+                    SysFreeString(name);
+                }
+                if (t == UIA_TextControlTypeId) continue;
+            }
+            // Children in document order (pushed in reverse onto the stack).
+            std::vector<ComPtr<IUIAutomationElement>> children;
+            ComPtr<IUIAutomationElement> child;
+            hr = walker->GetFirstChildElement(el.Get(), child.GetAddressOf());
+            if (FAILED(hr))
+            {
+                r.timedOut = r.timedOut || IsTimeout(hr);
+                continue;
+            }
+            while (child && children.size() < static_cast<size_t>(kMaxChildren))
+            {
+                children.push_back(child);
+                ComPtr<IUIAutomationElement> next;
+                if (FAILED(walker->GetNextSiblingElement(child.Get(), next.GetAddressOf()))) break;
+                child = next;
+            }
+            for (auto it = children.rbegin(); it != children.rend(); ++it) stack.push_back(*it);
+        }
+        if (text.size() > maxChars) text.resize(maxChars);
+        if (!HasVisibleText(text)) text.clear();
+        r.source = text.empty() ? DocumentRead::Source::None : DocumentRead::Source::Names;
+        return r;
+    }
+}
+
+AddressBarReader::Status AddressBarReader::ReadPageText(HWND root, size_t maxChars, const std::atomic<bool>* cancel,
+                                                        std::wstring& text, const std::wstring& pageHost, std::string* detail)
+{
+    text.clear();
+    if (detail) detail->clear();
+    if (!Ready()) return Status::Unavailable;
+    if (!IsWindow(root)) return Status::NoWindow;
+    const ULONGLONG started = GetTickCount64();
+    auto note = [detail](const std::string& s)
+    {
+        if (!detail) return;
+        if (!detail->empty()) detail->append(", ");
+        detail->append(s);
+    };
+    // Reading a whole document takes longer than an address-bar read, and the first request for a tab can
+    // make Chromium build its accessibility tree: widen the per-call and connection UIA timeouts for this
+    // read only (restored on every return path).
+    ComPtr<IUIAutomation2> timeouts;
+    DWORD previousTimeout = 0, previousConnection = 0;
+    if (SUCCEEDED(m->automation.As(&timeouts)) && timeouts)
+    {
+        if (SUCCEEDED(timeouts->get_TransactionTimeout(&previousTimeout))) timeouts->put_TransactionTimeout(4000);
+        if (SUCCEEDED(timeouts->get_ConnectionTimeout(&previousConnection))) timeouts->put_ConnectionTimeout(4000);
+    }
+    struct Restore
+    {
+        IUIAutomation2* a; DWORD transaction, connection;
+        ~Restore()
+        {
+            if (a && transaction) a->put_TransactionTimeout(transaction);
+            if (a && connection) a->put_ConnectionTimeout(connection);
+        }
+    } restore{ timeouts.Get(), previousTimeout, previousConnection };
+
+    ComPtr<IUIAutomationElement> rootEl;
+    HRESULT hr = m->automation->ElementFromHandle(reinterpret_cast<UIA_HWND>(root), rootEl.GetAddressOf());
+    if (FAILED(hr) || !rootEl)
+    {
+        note("no window element");
+        return FAILED(hr) ? StatusFromHr(hr, root) : Status::Failed;
+    }
+    if (Cancelled(cancel)) return Status::Cancelled;
+
+    // Every document of the window with the properties that identify the page, in one request. Besides the
+    // tab, browsers expose side panels, frames and hidden or prerendered web views as documents, and current
+    // Chromium and Edge no longer host the tab in its own child window: the first document found is not
+    // necessarily the page.
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_I4;
+    v.lVal = UIA_DocumentControlTypeId;
+    ComPtr<IUIAutomationCondition> cond;
+    ComPtr<IUIAutomationCacheRequest> props;
+    if (FAILED(m->automation->CreatePropertyCondition(UIA_ControlTypePropertyId, v, cond.GetAddressOf())) || !cond ||
+        FAILED(m->automation->CreateCacheRequest(props.GetAddressOf())) || !props ||
+        FAILED(props->AddProperty(UIA_BoundingRectanglePropertyId)) || FAILED(props->AddProperty(UIA_IsOffscreenPropertyId)) ||
+        FAILED(props->AddProperty(UIA_ValueValuePropertyId)))
+        return Status::Failed;
+    ComPtr<IUIAutomationElementArray> found;
+    hr = rootEl->FindAllBuildCache(TreeScope_Subtree, cond.Get(), props.Get(), found.GetAddressOf());
+    int count = 0;
+    if (SUCCEEDED(hr) && found) found->get_Length(&count);
+    if (FAILED(hr) || count <= 0)
+    {
+        note(FAILED(hr) ? (IsTimeout(hr) ? "document search timed out" : "document search failed") : "no document");
+        return FAILED(hr) ? StatusFromHr(hr, root) : Status::Failed;
+    }
+    if (Cancelled(cancel)) return Status::Cancelled;
+
+    RECT window{};
+    GetWindowRect(root, &window);
+    const std::wstring wantHost = BareHost(pageHost);
+    std::vector<ComPtr<IUIAutomationElement>> elements;
+    std::vector<PageDocument> documents;
+    const int limit = (std::min)(count, 64);
+    for (int i = 0; i < limit; ++i)
+    {
+        ComPtr<IUIAutomationElement> el;
+        if (FAILED(found->GetElement(i, el.GetAddressOf())) || !el) continue;
+        PageDocument d;
+        RECT r{}, inside{};
+        if (SUCCEEDED(el->get_CachedBoundingRectangle(&r)) && IntersectRect(&inside, &r, &window))
+            d.area = static_cast<long long>(inside.right - inside.left) * (inside.bottom - inside.top);
+        BOOL offscreen = TRUE;
+        d.onScreen = SUCCEEDED(el->get_CachedIsOffscreen(&offscreen)) && !offscreen && d.area > 0;
+        if (!wantHost.empty())
+        {
+            VARIANT value;
+            VariantInit(&value);
+            if (SUCCEEDED(el->GetCachedPropertyValue(UIA_ValueValuePropertyId, &value)) && value.vt == VT_BSTR && value.bstrVal)
+                d.hostMatch = UrlHost(std::wstring(value.bstrVal, SysStringLen(value.bstrVal))) == wantHost;
+            VariantClear(&value);
+        }
+        elements.push_back(el);
+        documents.push_back(d);
+    }
+    size_t onScreen = 0;
+    bool siteFound = false;
+    for (const PageDocument& d : documents)
+    {
+        onScreen += d.onScreen ? 1 : 0;
+        siteFound = siteFound || (d.onScreen && d.hostMatch);
+    }
+    note(std::to_string(count) + (count == 1 ? " document, " : " documents, ") + std::to_string(onScreen) + " on screen" +
+         (wantHost.empty() ? "" : siteFound ? ", site found" : ", site not found"));
+    const std::vector<size_t> order = PageDocumentOrder(documents);
+    bool timedOut = false;
+    for (size_t n = 0; n < order.size() && n < 3; ++n)
+    {
+        const DocumentRead read = ReadDocument(elements[order[n]].Get(), m->walker.Get(), maxChars, started, cancel, text);
+        if (read.source == DocumentRead::Source::Cancelled) return Status::Cancelled;
+        timedOut = timedOut || read.timedOut;
+        std::string step = "document " + std::to_string(n + 1) + ": ";
+        if (read.source == DocumentRead::Source::Pattern) step += "text pattern";
+        else step += std::string(read.hasPattern ? "empty text pattern, " : "no text pattern, ") +
+                     (read.source == DocumentRead::Source::Names ? "element names" : "no element names");
+        if (!text.empty()) step += ", " + std::to_string(text.size()) + " characters";
+        if (read.timedOut) step += ", timed out";
+        note(step);
+        if (!text.empty()) return Status::Ok;
+        if (GetTickCount64() - started > kWalkBudgetMs * 2) break;
+    }
+    return timedOut ? Status::Timeout : Status::Failed;
+}
 void AddressBarReader::Forget(HWND root)
 {
     if (!m)

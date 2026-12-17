@@ -1,17 +1,20 @@
-"""Live API integration test (gap analysis ENG-3, API-1).
+"""Live API integration test against a running WARP 7 (API v3).
 
-Runs only in the CI integration step, which starts ``WARP!.exe --headless --data-dir <tmp>`` and
-sets WARP_LIVE_API=1 (and WARP_PID). Locally:
+Runs only when WARP_LIVE_API=1: CI's integration step starts ``WARP!.exe --headless --data-dir
+<tmp>`` and sets WARP_LIVE_API=1 and WARP_PID. Locally:
 
     $env:WARP_LIVE_API = "1"; python -m pytest tests/python/test_live_api.py -m live -v
 
-Checks the pipe from both the (elevated) runner process and an admin-filtered, medium-integrity
-token - the access a normal search app has - then drives scripted file activity (an atomic
-temp->rename save) and expects it to surface as a ranked entity.
+Checks the pipe from the runner and from an admin-filtered, medium-integrity token (the access a
+normal app has), the single-processor limit, the API v3 contract, and that a document registered
+as recently opened gets a summary. WARP_LIVE_REQUIRE_MODEL=1 additionally requires that summary to
+be written by the model (CI's model job).
 """
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes as wt
 import os
 import pathlib
 import subprocess
@@ -27,12 +30,13 @@ if os.environ.get("WARP_LIVE_API") != "1":
 
 import warp_pipe  # noqa: E402  (tests/python is on sys.path via conftest)
 
+REQUIRE_MODEL = os.environ.get("WARP_LIVE_REQUIRE_MODEL") == "1"
+
 
 @pytest.fixture(scope="module")
 def pipe_ready():
     assert warp_pipe.wait_for_pipe(timeout_s=90), "WARP's session pipe never appeared"
-    # The store and API start on a worker thread; wait until GetStatus answers.
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 90
     last = None
     while time.monotonic() < deadline:
         try:
@@ -45,29 +49,57 @@ def pipe_ready():
     pytest.fail(f"WARP did not become ready: {last!r}")
 
 
+def _single_bit(mask: int) -> bool:
+    return mask != 0 and (mask & (mask - 1)) == 0
+
+
 def test_ping_and_server_identity(pipe_ready):
     pids: list[int] = []
     r = warp_pipe.call({"op": "Ping"}, server_pid_out=pids)
-    assert r["ok"] and r["pong"] and r["api_version"] == 2
+    assert r["ok"] and r["pong"] and r["api_version"] == 3
     expected = os.environ.get("WARP_PID")
     if expected:
         assert pids and pids[0] == int(expected), f"pipe served by pid {pids} instead of WARP ({expected})"
 
 
 def test_standard_user_client_can_connect(pipe_ready):
-    """API-1: a non-elevated, medium-integrity app must be able to open the pipe read/write."""
+    """A non-elevated, medium-integrity app must be able to open the pipe read/write."""
     r = warp_pipe.call({"op": "Ping"}, as_standard_user=True)
     assert r["ok"] and r["pong"]
 
 
-def test_status_reports_store_and_capture_health(pipe_ready):
+def test_status_reports_store_cpu_limit_and_summaries(pipe_ready):
     s = warp_pipe.call({"op": "GetStatus"})
     print(s)
-    assert s["store"]["schema_version"] == 5
+    assert s["store"]["schema_version"] == 6
     assert s["store"]["write_errors"] == 0
-    files = s["capture"]["files"]
-    assert files["enabled"]
-    assert files["etw_running"] or files["usn_running"], f"no file source running: {files}"
+    cpu = s["cpu"]
+    assert cpu["limited"], cpu
+    assert _single_bit(int(cpu["affinity_mask"], 16)), cpu
+    summaries = s["summaries"]
+    assert summaries["enabled"]
+    assert summaries["running"]
+    assert summaries["app_catalog_entries"] >= 300
+    if REQUIRE_MODEL:
+        assert summaries["model_state"] != "unavailable", summaries
+
+
+def test_warp_process_is_pinned_to_one_processor(pipe_ready):
+    pid = int(os.environ.get("WARP_PID") or 0)
+    if not pid:
+        pytest.skip("WARP_PID not set")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wt.HANDLE
+    kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    kernel32.GetProcessAffinityMask.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+    handle = kernel32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+    assert handle, ctypes.get_last_error()
+    try:
+        proc, system = ctypes.c_size_t(), ctypes.c_size_t()
+        assert kernel32.GetProcessAffinityMask(handle, ctypes.byref(proc), ctypes.byref(system))
+        assert _single_bit(proc.value), hex(proc.value)
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def test_control_operations_are_refused_for_other_apps(pipe_ready):
@@ -77,53 +109,28 @@ def test_control_operations_are_refused_for_other_apps(pipe_ready):
     assert not r["ok"] and r["error"]["code"] == "forbidden"
 
 
-def test_malformed_requests_get_structured_errors(pipe_ready):
+def test_malformed_and_retired_requests_get_structured_errors(pipe_ready):
     assert warp_pipe.call("not json")["error"]["code"] == "invalid_json"
     assert warp_pipe.call({"op": "NoSuchOp"})["error"]["code"] == "unknown_op"
+    for legacy in ("TopEntities", "QueryInferences", "GetRecentContext", "QueryTimeline"):
+        assert warp_pipe.call({"op": legacy})["error"]["code"] == "unknown_op"
+    assert warp_pipe.call({"op": "QueryActivity", "kinds": ["video"]})["error"]["code"] == "invalid_request"
 
 
-def test_combined_summary_keeps_available_facets(pipe_ready):
-    response = warp_pipe.call({
-        "op": "GetRecentContext", "category": "all",
-        "window_seconds": 1800, "include_vector": False,
-    }, as_standard_user=True)
-    assert "error" not in response, response
-    snapshot = response["recent_context"]
-    assert snapshot["category"] == "all"
-    assert len(snapshot["summary"]) <= 3
-    facets = [snapshot[key] for key in ("summary_files", "summary_websites", "summary_apps")
-              if snapshot[key]]
-    if len(facets) > 1:
-        for facet in facets:
-            assert facet[0] in snapshot["summary"]
+def test_activity_and_context_contract(pipe_ready):
+    page = warp_pipe.call({"op": "QueryActivity", "window_secs": 3600, "limit": 5}, as_standard_user=True)
+    assert page["ok"], page
+    assert isinstance(page["activities"], list)
+    assert "next_cursor" in page
+    ctx = warp_pipe.call({"op": "GetContextSummary", "window_secs": 1800, "wait_ms": 0}, as_standard_user=True)
+    assert ctx["ok"], ctx
+    c = ctx["context"]
+    assert c["status"] in ("empty", "ready", "pending", "paused")
+    assert isinstance(c["brief"], str) and isinstance(c["detailed"], str)
+    assert isinstance(c["item_count"], int)
+    history = warp_pipe.call({"op": "ListContextSummaries", "window_secs": 86400})
+    assert history["ok"] and isinstance(history["summaries"], list)
 
-
-def test_phase_b_evidence_and_interval_contract(pipe_ready):
-    end = int(time.time()) - 1
-    bounds = {"start": end - 60, "end": end}
-    evidence = warp_pipe.call({"op": "GetContextEvidence", **bounds, "limit_per_type": 2})
-    assert evidence["ok"] and evidence["available"]
-    assert evidence["schema"] == "warp.context-evidence.v1"
-    assert evidence["interval_semantics"] == "[start,end)"
-    assert evidence["start_ms"] == bounds["start"] * 1000
-    assert evidence["end_ms"] == bounds["end"] * 1000
-    assert isinstance(evidence["partial"], bool)
-    assert {row["source"] for row in evidence["coverage_summary"]} == {
-        "files", "launch", "browser", "focus", "presence", "storage"}
-    deadline = time.monotonic() + 30
-    while True:
-        result = warp_pipe.call({"op": "GetIntervalContext", **bounds, "include_vector": False})
-        if result.get("error", {}).get("code") != "unavailable" or time.monotonic() >= deadline:
-            break
-        time.sleep(0.25)
-    assert result["ok"]
-    context = result["interval_context"]
-    assert context["mode"] == "interval" and context["thread_id"] == 0
-    assert context["presence"] == ""
-    assert not context["contains_volatile_overlay"]
-    assert "summary_embedding" not in context
-    invalid = warp_pipe.call({"op": "GetContextEvidence", "start": 2, "end": 1})
-    assert invalid["error"]["code"] == "invalid_request"
 
 def test_phase_c_candidate_contract_and_baseline_fallback(pipe_ready):
     deadline = time.monotonic() + 30
@@ -147,6 +154,7 @@ def test_phase_c_candidate_contract_and_baseline_fallback(pipe_ready):
                              "candidates": [{"key": r"C:\WarpSynthetic\budget.xlsx", "base_score": 100}]})
     assert invalid["error"]["code"] == "context_expired"
 
+
 def test_phase_c_opaque_ids_work_for_an_independent_standard_user_client(pipe_ready):
     frozen = warp_pipe.call({"op": "GetSearchContext"}, as_standard_user=True)
     assert frozen["ok"] and frozen["capabilities"]["candidate_ids"]
@@ -160,11 +168,9 @@ def test_phase_c_opaque_ids_work_for_an_independent_standard_user_client(pipe_re
     }, as_standard_user=True)
     assert response["ok"], response
     by_id = {row["candidate_id"]: row for row in response["candidates"]}
-    assert len(response["candidates"]) == len(by_id) == 2
     assert set(by_id) == {"result-A", "result-B"}
     assert by_id["result-A"]["key"] == by_id["result-B"]["key"]
     assert by_id["result-B"]["score_delta"] == 0
-    assert not response["query_and_candidates_persisted"]
 
 
 def _documents_dir() -> pathlib.Path:
@@ -173,59 +179,69 @@ def _documents_dir() -> pathlib.Path:
     return d
 
 
-def test_scripted_save_becomes_a_ranked_entity(pipe_ready):
+def _add_to_recent(path: pathlib.Path) -> None:
+    """Registers `path` in Recent items, exactly as the shell does when the user opens it."""
+    shell32 = ctypes.WinDLL("shell32")
+    shell32.SHAddToRecentDocs.argtypes = [wt.UINT, wt.LPCWSTR]
+    shell32.SHAddToRecentDocs(3, str(path))              # SHARD_PATHW
+
+
+def test_a_recently_opened_document_gets_a_summary(pipe_ready):
     if pipe_ready.get("session_id", 0) == 0:
         pytest.skip("the job runs in Session 0 (services), where WARP by design records no user activity")
     folder = _documents_dir() / f"WarpCI-{uuid.uuid4().hex[:8]}"
     folder.mkdir()
-    target = folder / "quarterly-report.txt"
+    target = folder / "greenhouse-irrigation-plan.md"
+    target.write_text(
+        "# Greenhouse irrigation plan\n\n"
+        "The greenhouse needs drip irrigation for 40 tomato plants. Water every morning for 12 minutes, "
+        "check the soil moisture sensors on Fridays, and flush the filters once a month.\n", encoding="utf-8")
     try:
-        # Atomic save, the way editors do it: write a temp file, then rename over the target.
-        for i in range(2):
-            tmp = folder / f"~quarterly-report.{i}.tmp"
-            tmp.write_text(f"draft {i}\n" * 50, encoding="utf-8")
-            os.replace(tmp, target)
-            time.sleep(4)
-        key = str(target)
-        deadline = time.monotonic() + 90
-        found = None
+        _add_to_recent(target)
+        deadline = time.monotonic() + (900 if REQUIRE_MODEL else 180)
+        result = None
         while time.monotonic() < deadline:
-            r = warp_pipe.call({"op": "QueryInferences", "paths": [key]})
-            found = r["results"].get(key)
-            if found and found.get("entity_type") == "file":
+            r = warp_pipe.call({"op": "GetSubjectSummaries", "keys": [str(target)]})
+            result = r["results"][0]
+            if result.get("found") and result.get("summary"):
                 break
             time.sleep(3)
-        assert found and found.get("entity_type") == "file", f"{key} was not captured: {found}"
-        assert found["last_edit_ts"] > 0
-
-        top = warp_pipe.call({"op": "TopEntities", "type": "file", "limit": 50})
-        assert any(e["display_name"].lower() == key.lower() for e in top["results"]), top
-        # The editor-style temp files never become entities (FILE-2).
-        assert not any(e["display_name"].lower().endswith(".tmp") for e in top["results"]), top
-        search = warp_pipe.call({"op": "SearchActivity", "query": "quarterly report"})
-        assert any(e["display_name"].lower() == key.lower() for e in search["results"]), search
+        assert result and result.get("found"), f"{target} never became a subject: {result}"
+        summary = result.get("summary")
+        assert summary, f"no summary for {target}: {result}"
+        print(summary)
+        assert summary["method"] in ("model", "extractive")
+        if REQUIRE_MODEL:
+            assert summary["method"] == "model", summary
+            text = (summary["brief"] + " " + summary["detailed"]).lower()
+            assert any(k in text for k in ("irrigation", "greenhouse", "tomato", "water")), summary
+        search = warp_pipe.call({"op": "SearchActivity", "query": "greenhouse irrigation"})
+        assert any(r["subject"]["display"] == target.name for r in search["results"]), search
     finally:
         for p in folder.glob("*"):
             p.unlink(missing_ok=True)
         folder.rmdir()
 
 
-def test_app_launch_is_visible_in_the_timeline(pipe_ready):
+def test_an_app_launch_gets_its_catalog_summary(pipe_ready):
     if pipe_ready.get("session_id", 0) == 0:
         pytest.skip("the job runs in Session 0 (services)")
-    start = int(time.time()) - 5
     proc = subprocess.Popen(["notepad.exe"])
     try:
-        deadline = time.monotonic() + 45
-        launches = []
-        while time.monotonic() < deadline:
-            r = warp_pipe.call({"op": "QueryTimeline", "start": start, "end": int(time.time()) + 60,
-                                "types": ["app_launch"]})
-            launches = [a for a in r.get("app_launches", []) if a["exe_name"].lower() == "notepad.exe"]
-            if launches:
-                break
-            time.sleep(3)
-        if not launches:
+        deadline = time.monotonic() + 60
+        hit = None
+        while time.monotonic() < deadline and not hit:
+            r = warp_pipe.call({"op": "QueryActivity", "window_secs": 300, "kinds": ["app"], "limit": 50})
+            hit = next((a for a in r.get("activities", []) if "notepad" in (a["subject"]["key"] + a["subject"]["display"]).lower()), None)
+            if not hit:
+                time.sleep(3)
+        if not hit:
             pytest.xfail("notepad launch not recorded (no interactive desktop on this runner?)")
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not hit.get("summary"):
+            r = warp_pipe.call({"op": "GetSubjectSummaries", "keys": [hit["subject"]["key"]]})
+            hit["summary"] = r["results"][0].get("summary")
+            time.sleep(2)
+        assert hit["summary"] and hit["summary"]["method"] == "catalog", hit
     finally:
         proc.kill()

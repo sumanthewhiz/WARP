@@ -1,17 +1,16 @@
 #include "WarpTests.h"
 #include "ActivityStore.h"
 #include "ApiServer.h"
-#include "ContextInference.h"
 #include "EntityKey.h"
-#include "EntityStore.h"
 #include "Evidence.h"
 #include "FocusTracker.h"
-#include "HistoryEngine.h"
 #include "Json.h"
 #include "WebCapture.h"
 #include "sqlite3.h"
 
 #include <algorithm>
+#include <atomic>
+#include <functional>
 #include <set>
 #include <thread>
 #include <stdexcept>
@@ -24,13 +23,9 @@ namespace
     {
         wt::TempDir dir;
         ActivityStore store;
-        EntityStore entities{&store};
-        HistoryEngine history{&store};
         int64_t now = wt::NowUtc() - 2;
         EvidenceFixture()
         {
-            store.AddSink(&entities);
-            store.AddSink(&history);
             if (!store.Open(dir.File(L"evidence.db")))
                 throw std::runtime_error("fixture open failed");
         }
@@ -93,6 +88,38 @@ namespace
         const auto count = sqlite3_column_int64(st, 0);
         sqlite3_finalize(st);
         return count;
+    }
+
+    // Every alias of the logical artifact(s) that `key` named at `atMs`, read from the store's identity table.
+    std::vector<ArtifactAlias> ResolveFileIdentity(ActivityStore& store, const std::string& key, int64_t atMs)
+    {
+        std::vector<ArtifactAlias> out;
+        auto lease = store.AcquireReader();
+        REQUIRE(lease);
+        sqlite3_stmt* st = nullptr;
+        REQUIRE(sqlite3_prepare_v2(lease.get(),
+                                   "SELECT path_key,from_ms,to_ms,artifact_id,physical_id FROM artifact_alias "
+                                   "WHERE artifact_id IN (SELECT artifact_id FROM artifact_alias WHERE path_key=?1 "
+                                   "AND from_ms<=?2 AND (to_ms=0 OR to_ms>?2)) AND from_ms<=?2 ORDER BY from_ms,path_key",
+                                   -1, &st, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(st, 1, key.c_str(), (int)key.size(), SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 2, atMs);
+        auto text = [st](int i) {
+            const auto p = sqlite3_column_text(st, i);
+            return std::string(p ? reinterpret_cast<const char*>(p) : "");
+        };
+        while (sqlite3_step(st) == SQLITE_ROW)
+        {
+            ArtifactAlias a;
+            a.pathKey = text(0);
+            a.fromMs = sqlite3_column_int64(st, 1);
+            a.toMs = sqlite3_column_int64(st, 2);
+            a.artifactId = text(3);
+            a.physicalId = text(4);
+            out.push_back(std::move(a));
+        }
+        sqlite3_finalize(st);
+        return out;
     }
 } // namespace
 
@@ -163,7 +190,11 @@ TEST(Evidence, ProvenanceSurvivesPersistenceAndIdempotentReplay)
     CHECK(row.evidence.replayed);
     CHECK_EQ(row.originUrl, file.originUrl);
     CHECK_EQ(Count(f.store, "observation"), 1);
-    CHECK_EQ(f.entities.Lookup({row.entityKey})[0].openCountTotal, 1.0);
+    // The replayed duplicate earns no second open in the subject's engagement.
+    const auto window = f.store.WindowSubjects((f.now - 1800) * 1000, f.now * 1000, SUBJECT_ALL, 10);
+    REQUIRE(window.size() == 1);
+    CHECK_EQ(window[0].subject.key, row.entityKey);
+    CHECK_EQ(window[0].opens, 1);
 }
 
 TEST(Evidence, HalfOpenIntervalsAndAsOfExcludeLateArrivals)
@@ -208,9 +239,9 @@ TEST(Evidence, CheckpointsAreIncrementalAndSurviveRestartWithoutDoubleCredit)
     for (const auto& e : evidence.episodes)
         active += e.activeMs;
     CHECK_EQ(active, 40000);
-    const auto sessions = f.history.GetSessions(f.now - 100, f.now, 10);
-    REQUIRE(sessions.size() == 1);
-    CHECK_EQ(sessions[0].activeSecs, 40);
+    const auto window = f.store.WindowSubjects((f.now - 100) * 1000, f.now * 1000, SUBJECT_ALL, 10);
+    REQUIRE(window.size() == 1);
+    CHECK_EQ(window[0].activeSecs, 40);
 }
 
 TEST(Evidence, CrashDoesNotExtrapolateTheUncheckpointedTail)
@@ -307,7 +338,7 @@ TEST(Evidence, RenamesAndSafeSaveKeepLogicalIdentityButCopiesDoNot)
     REQUIRE(f.store.RecordFile(replace));
     REQUIRE(f.store.RecordFile(copy));
     f.Flush();
-    const auto moved = f.store.ResolveFileIdentity(EntityKey::FileKey(rename.path), replace.eventMs + 1);
+    const auto moved = ResolveFileIdentity(f.store, EntityKey::FileKey(rename.path), replace.eventMs + 1);
     REQUIRE(moved.size() == 3);
     std::set<std::string> logical, physical;
     for (const auto& a : moved)
@@ -317,11 +348,11 @@ TEST(Evidence, RenamesAndSafeSaveKeepLogicalIdentityButCopiesDoNot)
     }
     CHECK_EQ(logical.size(), size_t(1));
     CHECK_EQ(physical.size(), size_t(2));
-    const auto copied = f.store.ResolveFileIdentity(EntityKey::FileKey(copy.path), copy.eventMs + 1);
+    const auto copied = ResolveFileIdentity(f.store, EntityKey::FileKey(copy.path), copy.eventMs + 1);
     REQUIRE(copied.size() == 1);
     CHECK(copied[0].artifactId != moved[0].artifactId);
-    CHECK(f.store.ResolveFileIdentity(EntityKey::FileKey(first.path), rename.eventMs + 1).empty());
-    CHECK(!f.store.ResolveFileIdentity(EntityKey::FileKey(first.path), first.eventMs).empty());
+    CHECK(ResolveFileIdentity(f.store, EntityKey::FileKey(first.path), rename.eventMs + 1).empty());
+    CHECK(!ResolveFileIdentity(f.store, EntityKey::FileKey(first.path), first.eventMs).empty());
 }
 
 TEST(Evidence, FullWidthFileIdsAndPathFallbackAreNotConflated)
@@ -455,6 +486,7 @@ TEST(Evidence, UnknownHistoricForegroundIsNotTheCurrentForeground)
 
 TEST(Evidence, IntervalApiRequiresActivityScopeAndStrictBounds)
 {
+    // The v3 interval evidence API is GetSearchContext with mode=interval.
     EvidenceFixture f;
     ApiServer api;
     ApiServer::Deps deps;
@@ -462,16 +494,18 @@ TEST(Evidence, IntervalApiRequiresActivityScopeAndStrictBounds)
     api.Configure(deps);
     ApiClient client;
     client.activityScope = false;
-    auto denied = WarpJson::Parse(api.Handle("{\"op\":\"GetContextEvidence\",\"start\":1,\"end\":2}", client));
+    auto denied = WarpJson::Parse(
+        api.Handle("{\"op\":\"GetSearchContext\",\"mode\":\"interval\",\"start\":1,\"end\":2}", client));
     CHECK_EQ(denied.value["error"]["code"].asString(), std::string("forbidden"));
-    auto invalid =
-        WarpJson::Parse(api.Handle("{\"op\":\"GetContextEvidence\",\"start\":2,\"end\":1}", ApiClient::InProcess()));
+    auto invalid = WarpJson::Parse(api.Handle("{\"op\":\"GetSearchContext\",\"mode\":\"interval\",\"start\":2,\"end\":1}",
+                                              ApiClient::InProcess()));
     CHECK_EQ(invalid.value["error"]["code"].asString(), std::string("invalid_request"));
-    auto sparse =
-        WarpJson::Parse(api.Handle("{\"op\":\"GetContextEvidence\",\"start\":1,\"end\":2}", ApiClient::InProcess()));
+    auto sparse = WarpJson::Parse(api.Handle("{\"op\":\"GetSearchContext\",\"mode\":\"interval\",\"start\":1,\"end\":2}",
+                                             ApiClient::InProcess()));
     REQUIRE(sparse.ok);
-    CHECK(sparse.value["partial"].asBool());
-    CHECK(sparse.value["available"].asBool());
+    REQUIRE(sparse.value["ok"].asBool());
+    CHECK(sparse.value["context"]["partial"].asBool());
+    CHECK(sparse.value["context"]["available"].asBool());
 }
 
 TEST(Evidence, BrowserCheckpointClosesFinalPageExactlyOnce)
@@ -553,33 +587,6 @@ TEST(Evidence, ReadSnapshotCannotMixDifferentWriterTransactions)
     CHECK_EQ(Count(f.store, "file_activity"), 1);
     CHECK_EQ(Count(f.store, "browsing_activity"), 1);
     EvidenceReadTestAccess::BetweenTypes(f.store, {});
-}
-
-TEST(Evidence, LegacyV3UpgradeKeepsUnknownProvenanceRatherThanFabricatingIt)
-{
-    EvidenceFixture f;
-    auto file = f.File();
-    REQUIRE(f.store.RecordFile(file));
-    f.Flush();
-    f.store.Close();
-    sqlite3* db = nullptr;
-    REQUIRE(sqlite3_open16(f.dir.File(L"evidence.db").c_str(), &db) == SQLITE_OK);
-    const char* downgrade =
-        "DROP TRIGGER evidence_delete_file; DROP TRIGGER evidence_delete_launch; DROP TRIGGER evidence_delete_browse;"
-        "DROP TRIGGER evidence_delete_focus; DROP TRIGGER evidence_delete_presence;"
-        "DROP TABLE observation; DROP TABLE activity_episode; DROP TABLE source_coverage; DROP TABLE artifact_alias;"
-        "DELETE FROM meta WHERE key='evidence_available_from'; PRAGMA user_version=3;";
-    REQUIRE(sqlite3_exec(db, downgrade, nullptr, nullptr, nullptr) == SQLITE_OK);
-    sqlite3_close(db);
-    ActivityStore restored;
-    REQUIRE(restored.Open(f.dir.File(L"evidence.db")));
-    const auto evidence = restored.ReadEvidence((f.now - 100) * 1000, f.now * 1000);
-    REQUIRE(evidence.files.size() == 1);
-    CHECK_EQ(restored.GetStats().schemaVersion, 5);
-    CHECK(evidence.files[0].evidence.id.empty());
-    CHECK(evidence.partial);
-    CHECK(evidence.episodes.empty());
-    restored.Close();
 }
 
 TEST(Evidence, DomainPurgeScrubsCloudAndDownloadProvenanceWithoutDeletingLocalFile)
@@ -698,9 +705,8 @@ TEST(Evidence, UntimedRecencyObservationDoesNotCreateFreshEngagement)
     REQUIRE(f.store.RecordFile(file));
     f.Flush();
     CHECK_EQ(Count(f.store, "file_activity"), 1);
-    const auto entities = f.entities.Lookup({EntityKey::FileKey(file.path)});
-    REQUIRE(entities.size() == 1);
-    CHECK(entities[0].entityKey.empty());
+    // A recency-list entry is not an open at poll time: it earns no subject engagement in the window.
+    CHECK(f.store.WindowSubjects((f.now - 1800) * 1000, f.now * 1000, SUBJECT_ALL, 10).empty());
 }
 
 TEST(Evidence, RealSamplerCheckpointsAnUnchangedDocument)
