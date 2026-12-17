@@ -13,6 +13,7 @@ traceability and a catalog of every test - is in [../TESTING.md](../TESTING.md).
 | `WarpTests.Prompts.cpp` | Prompts, validation, redaction, fallbacks; the app catalog |
 | `WarpTests.Store.cpp`, `WarpTests.Summary.cpp`, `WarpTests.Api.cpp` | Store v6, the summary engine (without a model), API v3 |
 | `WarpTests.Model.cpp` | The real-model suite (llama.cpp + Qwen3.5) |
+| `WarpTests.Ui.cpp` | The window's views built from API responses, their RTF, and a RichEdit round trip |
 | `fixtures\content\` | The synthetic labeled corpus (`labels.json`, `make_fixtures.py`) |
 | `fixtures\phase_c_search.jsonl` | Phase C search corpus |
 | `eval\` | Summary quality (`summary_quality.py`, `summary_gates.json`) and Phase C search quality evaluators, with their own tests |

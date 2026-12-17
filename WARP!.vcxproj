@@ -187,6 +187,8 @@
     <ClInclude Include="SummaryEngine.h" />
     <ClInclude Include="SummaryPrompts.h" />
     <ClInclude Include="SystemProcessClassifier.h" />
+    <ClInclude Include="MainWindow.h" />
+    <ClInclude Include="UiViews.h" />
     <ClInclude Include="UrlCanonicalizer.h" />
     <ClInclude Include="UsnJournalReader.h" />
     <ClInclude Include="WARP!.h" />
@@ -230,6 +232,8 @@
     <ClCompile Include="SummaryPrompts.cpp" />
     <ClCompile Include="SummaryStore.cpp" />
     <ClCompile Include="SystemProcessClassifier.cpp" />
+    <ClCompile Include="MainWindow.cpp" />
+    <ClCompile Include="UiViews.cpp" />
     <ClCompile Include="UrlCanonicalizer.cpp" />
     <ClCompile Include="UsnJournalReader.cpp" />
     <ClCompile Include="WARP!.cpp" />

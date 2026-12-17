@@ -23,8 +23,8 @@ requirement, and a catalog of every native test. Architecture and API details ar
 
 | Layer | What it proves | Needs |
 | --- | --- | --- |
-| **Native unit and component tests** (`tests\WarpTests.*.cpp`, 162 tests) | Each component against its contract: JSON, keys, capture rules, evidence, search, worker sandbox and IPC, CPU pinning, content extraction, prompts, catalog, store, summary engine (without a model), API; plus an opt-in check that reads a real browser page | A build |
-| **Native real-model tests** (`Model` suite, 7 tests) | The production pipeline with llama.cpp and Qwen3.5: documents, images, page text and context summaries are written from content; injected instructions and secrets never reach a summary; pause cancels generation; inference stays on one processor at low integrity | A build with the runtime and a model |
+| **Native unit and component tests** (`tests\WarpTests.*.cpp`, 171 tests) | Each component against its contract: JSON, keys, capture rules, evidence, search, worker sandbox and IPC, CPU pinning, content extraction, prompts, catalog, store, summary engine (without a model), API, the window's views; plus an opt-in check that reads a real browser page | A build |
+| **Native real-model tests** (`Model` suite, 8 tests) | The production pipeline with llama.cpp and Qwen3.5: documents, images, page text and context summaries are written from content; injected instructions and secrets never reach a summary; pause cancels generation and a summary cut short is never stored; inference stays on one processor at low integrity | A build with the runtime and a model |
 | **Summary quality evaluation** (`tests\eval\summary_quality.py`) | Quality gates over the whole labeled corpus through `WARP!.exe --summarize-file`: topic accuracy, format, no forbidden text, correct fallbacks, latency | A build with the runtime and a model |
 | **Search quality evaluation** (`tests\eval\phase_c_quality.py`) | Context-aware re-ranking (`ScoreCandidates`) improves held-out NDCG@10 without regressions | `WarpTests.exe` |
 | **Python tests** (`tests\python`, `tests\eval`) | Catalog and corpus integrity, the evaluators' own scoring rules | Python 3.12 + pytest |
@@ -223,25 +223,32 @@ Test reports and quality evidence are uploaded as the `quality-evidence-x64` art
 | Content and secrets are protected | `Model.InstructionsAndSecretsInsideContentNeverReachASummary`, `Prompts.SecretsAreRedactedBeforeTheModelSeesThem`, `Prompts.ModelOutputIsRedactedToo`, `Prompts.LabeledCodesAreRedacted`, `Prompts.ItemRequestSeparatesTrustedTurnsFromUntrustedContent`, `Content.ProtectedEmptyBinaryAndMissingFilesAreNeverGuessed`, `Content.CloudPlaceholdersAreNeverRead`, quality gate `forbidden_violations = 0` |
 | Untrusted content is parsed and the model runs in a sandbox | `Worker.SandboxedWorkerIsDeElevatedConfinedAndSingleProcessor`, `Worker.MemoryCapStopsRunawayAllocations`, `Worker.CrashIsReportedAndDoesNotTakeDownTheParent`, `Worker.HungWorkerIsKilledAtTheTimeout`, `Worker.GarbageOnThePipeIsAProtocolError`, `Content.SandboxedAndUnsandboxedExtractionAgree` |
 | Every item gets a summary, honestly marked when it is a fallback | `Engine.DocumentsWithoutAModelGetAnExtractiveSummary`, `Engine.UnreadableFilesGetAMetadataSummaryWithTheReason`, `Prompts.FallbacksAreDeterministicAndHonest`, quality gate `fallback_correctness` |
-| Pause, kind toggles and summaries-off are honored | `Engine.PausedEngineSummarizesNothingUntilResumed`, `Engine.DisabledKindsAndDisabledSummariesAreRespected`, `Model.PausingCancelsTheRunningGenerationPromptly` |
+| Pause, kind toggles and summaries-off are honored | `Engine.PausedEngineSummarizesNothingUntilResumed`, `Engine.DisabledKindsAndDisabledSummariesAreRespected`, `Model.PausingCancelsTheRunningGenerationPromptly`, `Model.AnOverviewCutShortByAPauseIsNeverStoredAndIsWrittenWholeAfterwards` |
 | Deleting history deletes the summaries | `Store.PurgeByItemSiteFolderAndTimeRemovesSubjectsAndSummaries`, `Store.LateRecordsAndSummariesNeverResurrectPurgedItems`, `Store.ClearAllWipesEverythingAndResetsTheChangeFeed`, `Engine.ClearAllWhileSummarizingLeavesNothingBehind`, `Api.PurgeRemovesItemsAndTheirSummaries` |
 | New schema, no legacy baggage | `Store.CreatesSchemaV6AndArchivesOlderDatabasesUntouched`, `Api.RejectsMalformedRequestsWithStructuredErrors` (v2 operations return `unknown_op`) |
 | API v3 contract and access control | `Api.*`, `Search.*`, live `test_live_api.py` |
 | Robustness under concurrency | `Store.ConcurrentWritersAndReadersNeverDeadlock`, the run-wide deadlock watchdog |
+| A clear, professional window that shows the summaries honestly | `Ui.*` (every view, empty and error state, wording, local times, how each summary was written, the status bar, the RTF a RichEdit displays), and the visual review in [Measured results](#measured-results) |
 
 ## Measured results
 
 Measured on 17 December 2026 on a Snapdragon X Elite (X1E80100, 12 cores) laptop, ARM64 build, one
 processor core.
 
-**Native tests:** 169 run, 0 failed, 1 skipped with `WARP_TEST_REQUIRE_MODELS=1` (real-model suite
+**Native tests:** 179 run, 0 failed, 1 skipped with `WARP_TEST_REQUIRE_MODELS=1` (real-model suite
 with Qwen3.5-0.8B; the skipped test is the opt-in browser test, which needs
 `WARP_TEST_BROWSER_WINDOW`). Run on its own against a live Chrome window, the opt-in browser test read
 a Microsoft Learn page: 6,000 characters (the configured bound) in 78 ms. The CPU checks measured
-1,437 ms of CPU in 1,500 ms of wall time (sandboxed worker, four busy threads), 828 ms in 2,015 ms
-(pinned process, six threads, sharing its efficiency core with other work) and 5,031 ms in 5,016 ms
-(inference worker while generating), each on
-one processor.
+1,562 ms of CPU in 1,516 ms of wall time (sandboxed worker, four busy threads), 1,875 ms in 2,015 ms
+(pinned process, six threads, sharing its efficiency core with other work) and 4,984 ms in 5,016 ms
+(inference worker while generating), each on one processor (Windows counts CPU time in 15.6 ms
+ticks, so it can read slightly above the wall time). A pause stopped the running generation 62 ms
+after it was requested.
+
+**The window:** reviewed on the same laptop at 200% scaling (2880 x 1920), in light and dark mode:
+every tab with real summaries, the empty, pending, paused and resumed states, the minimum window
+size, the period, Pause and ⋯ menus (which follow the theme) and the deletion dialog driven through
+to its result in the status bar.
 
 **Python tests:** 14 passed, 2 skipped (the live API test and the full evaluation, which need a
 running WARP and `WARP_EVAL_EXE`).
@@ -521,6 +528,7 @@ Covers end-to-end summaries and inference behavior using the **real model** and 
 | `PageTextBecomesAPageSummary` | **Real model:** submits composting page text; checks model/UIA summary mentions compost and excludes cookie text. |
 | `ContextSummariesAreWrittenFromTheItemSummaries` | **Real model; labeled corpus required:** summarizes budget and hiring fixtures, requests context summary, checks expected topics, storage, and cache. |
 | `PausingCancelsTheRunningGenerationPromptly` | **Real model; content fixture required:** pauses generation for `solar-panel-maintenance.pdf`; checks it stops within 10 seconds and resumes to a model summary. |
+| `AnOverviewCutShortByAPauseIsNeverStoredAndIsWrittenWholeAfterwards` | **Real model:** launches Notepad and Paint (catalog summaries, so the overview is the model's only work), requests the last hour's overview from another thread and pauses once the brief text is written and the model is on the detailed one; checks the waiting caller gets `paused` with the assembled summary and nothing is stored, then that after resuming the overview is `ready`, written by the model and stored. |
 | `InferenceRunsOnOneProcessorInALowIntegrityWorker` | **Real model; content fixture required:** summarizes `onboarding-plan.pptx`; checks worker’s one-CPU affinity, CPU-time bound, and low integrity. |
 
 ### Api
@@ -611,3 +619,20 @@ Covers activity-store schema, subject creation, summaries, querying, purge, and 
 | `ClearAllWipesEverythingAndResetsTheChangeFeed` | Adds activity/summary then clears; checks clear signal, zero counts, empty activity, and reset/change sequence. |
 | `RedactedRecordsNeverBecomeSubjects` | Records redacted document and bank-page events; checks neither creates a subject. |
 | `ConcurrentWritersAndReadersNeverDeadlock` | Runs six writer threads and four reader threads over 300 writes each; exercises activity/search/window/pending reads concurrently. |
+
+### Ui
+
+Covers the views the window builds from API responses (`UiViews`), with a fixed clock (17 December
+2026, 15:30 in UTC+5:30) - no window is needed except for the RichEdit check.
+
+| Test | Scenario and what it asserts |
+| --- | --- |
+| `FormatsDurationsSizesCountsModelsAndVerbs` | Checks durations (45 s, 12 min, 1 h 5 min, 3 days), sizes, singular and plural counts, model names (`Qwen3.5-2B`), file actions in upper case and other actions in lower case as verbs, period and kind labels. |
+| `LabelsTimesAndDaysInLocalTimeRelativeToNow` | Checks local times, Today/Yesterday on either side of local midnight, weekday dates within a year and full dates with the year beyond it, and "Yesterday, 15:30" style labels. |
+| `ActivityGroupsEventsPerItemWithWhatWasDoneAndTheSummary` | Five events of four items: consecutive events of one item become one entry with what was done, for how long and in which app (resolved to its name, or the executable without a resolver); pending and name-only summaries are marked, catalog ones are not; days are grouped newest first; *Details* adds the longer summary; the empty state suggests a longer period and a full page says only the most recent events are shown. |
+| `OverviewShowsTheBriefTheDetailAndTheItemsItIsBasedOn` | A model-written overview shows who wrote it and when, the brief and detailed texts in their styles and each item with its use and summary; a pending one shows the assembled text, a note and asks again; a detail equal to the brief is shown once; a partly model-written one says so; one waiting item reads in the singular; empty, paused and unavailable answers get their own messages. |
+| `SummariesAndSearchListTheirItems` | An hourly digest is listed with its local hours and item count and without its detail unless asked; a search result shows its kind, when it was last used, its path and how its summary was written; empty answers get their own messages. |
+| `StatusExplainsEachPartInPlainLanguageWithItsState` | Every part of `GetStatus` in words with its state style: capture sources (and why the kernel sources are missing when not elevated), pages, the model and its queue, counts since WARP started, the worker's integrity and peak memory, the processor, storage and the log; the engine's current job in words; a paused WARP and a failed CPU limit. |
+| `StatusBarSummarizesRecordingSummariesAndTheProcessor` | The status bar while recording, paused (until when), with a failed CPU limit and before WARP answers. |
+| `RtfEscapesTextAndARichEditShowsExactlyTheDocument` | Braces, backslashes, accented letters and a surrogate pair are escaped, the palette and tab stops are in the RTF, and a real RichEdit control loads it to exactly the document's text. |
+| `RawResponsesAreIndentedWithLocalTimes` | Raw responses are indented with each timestamp annotated in local time, as code; an API error gets a readable message with its code. |

@@ -98,6 +98,7 @@
     <ClCompile Include="WarpTests.Api.cpp" />
     <ClCompile Include="WarpTests.Summary.cpp" />
     <ClCompile Include="WarpTests.Prompts.cpp" />
+    <ClCompile Include="WarpTests.Ui.cpp" />
     <ClCompile Include="WarpTests.Store.cpp" />
     <!-- product code under test (everything but WARP!.cpp) -->
     <ClCompile Include="..\ActivityStore.cpp" />
@@ -127,6 +128,7 @@
     <ClCompile Include="..\SummaryPrompts.cpp" />
     <ClCompile Include="..\SummaryStore.cpp" />
     <ClCompile Include="..\SystemProcessClassifier.cpp" />
+    <ClCompile Include="..\UiViews.cpp" />
     <ClCompile Include="..\UrlCanonicalizer.cpp" />
     <ClCompile Include="..\UsnJournalReader.cpp" />
     <ClCompile Include="..\WebCapture.cpp" />

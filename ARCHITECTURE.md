@@ -17,10 +17,11 @@ consumer API, [SCHEMA.md](SCHEMA.md) the database and [TESTING.md](TESTING.md) t
 - [10. Prompts, validation and fallbacks](#10-prompts-validation-and-fallbacks)
 - [11. The app catalog](#11-the-app-catalog)
 - [12. Consumer API](#12-consumer-api)
-- [13. Privacy and security](#13-privacy-and-security)
-- [14. Failure handling](#14-failure-handling)
-- [15. Performance](#15-performance)
-- [16. Source map](#16-source-map)
+- [13. The window](#13-the-window)
+- [14. Privacy and security](#14-privacy-and-security)
+- [15. Failure handling](#15-failure-handling)
+- [16. Performance](#16-performance)
+- [17. Source map](#17-source-map)
 
 ## 1. Overview
 
@@ -83,7 +84,7 @@ Design rules that shape everything below:
 
 | Process | Command line | Integrity | Role |
 | --- | --- | --- | --- |
-| `WARP!.exe` | `--headless` (logon task) or none | High (logon task) or medium | Capture, storage, summary engine, API, tray UI |
+| `WARP!.exe` | `--headless` (logon task) or none | High (logon task) or medium | Capture, storage, summary engine, API, tray and window |
 | `WARP!.exe` | `--content-worker ...` | **Low** (medium fallback) | Reads documents (IFilter, OOXML, plain text) and decodes images (WIC) |
 | `WARP!.exe` | `--inference-worker ...` | **Low** (medium fallback) | Loads llama.cpp and Qwen3.5; generates summaries |
 
@@ -278,8 +279,10 @@ Housekeeping (every 30 seconds on the engine thread):
 
 The engine is blocked (no item work, context requests still answered deterministically) while
 capture is paused, while summaries are turned off, or on battery when `SummarizeOnBattery` is off.
-Pausing cancels the running generation (it stops within a second; see
-`Model.PausingCancelsTheRunningGenerationPromptly`).
+Hourly digests are stored, so while paused or on battery they wait for the model; only with
+summaries turned off are they assembled deterministically. Pausing cancels the running generation
+(it stops within a second; see `Model.PausingCancelsTheRunningGenerationPromptly`), and nothing it
+was writing is stored.
 
 ## 6. Item pipelines
 
@@ -353,7 +356,14 @@ A context summary describes a time window (any length up to 31 days) for any com
    (`wait_ms`, up to 120 s). Until the model is done the response carries a deterministic summary
    assembled from the item summaries (`status = pending`, `method = extractive`).
 5. **Stored.** Model-written summaries and hourly digests are stored with the subjects they used;
-   assembled ones are not (they are cheap to rebuild).
+   assembled ones are not (they are cheap to rebuild). `method = mixed` when one of the two texts
+   is the model's and the other was assembled (its generation failed or the output was rejected).
+   A summary cut short by a pause or by WARP exiting is never stored - the cache would otherwise
+   serve half of it as final: callers waiting for it get the assembled summary (`status = paused`
+   or `unavailable`) and an interrupted digest is queued again
+   (`Model.AnOverviewCutShortByAPauseIsNeverStoredAndIsWrittenWholeAfterwards`). A digest waits
+   behind fresh item work, so it re-reads its items when it runs and uses the summaries written
+   meanwhile.
 
 Statuses: `ready`, `pending`, `empty` (nothing significant in the window), `paused`, `unavailable`
 (summaries off or the engine not running).
@@ -485,7 +495,38 @@ request and one JSON response per message. Operations: `Ping`, `GetStatus`, `Que
 `WaitForChanges`, `GetSearchContext`, `ScoreCandidates`, `Purge`, `Pause`, `Resume`. The model
 is never on a request path except an explicit `GetContextSummary` wait. See [API.md](API.md).
 
-## 13. Privacy and security
+## 13. The window
+
+The window is a client of the consumer API like any other app: every view is built from the JSON
+that `GetContextSummary`, `QueryActivity`, `ListContextSummaries`, `SearchActivity` and `GetStatus`
+return, through the same request handler as the named pipe (in process, on a worker thread), so the
+UI thread never waits for the store or the model.
+
+- **Structure.** `MainWindow.*` owns the window: a header (name, *Pause* / *Resume*, the ⋯ menu),
+  five tabs (Overview, Activity, Summaries, Search, Status), a command bar with only the controls
+  the tab uses (period, kinds of items, *Details*, Refresh, the search box, *Copy details*), the
+  content card and a status bar. `UiViews.*` turns a response into a document (paragraphs of styled
+  runs) and the document into RTF. It has no window code, so every view is unit-tested (`Ui.*`) with
+  a fixed clock and time zone.
+- **Rendering.** Standard controls (buttons, an edit box and a read-only RichEdit) with Common
+  Controls 6, drawn through `NM_CUSTOMDRAW`, so they keep keyboard focus, accessible names and dialog
+  navigation; GDI+ draws the antialiased shapes. Fonts: Segoe UI Variable (Segoe UI before Windows
+  11), Segoe Fluent Icons (Segoe MDL2 Assets) and Cascadia Mono (Consolas) for raw responses. Content
+  is streamed into the RichEdit as RTF measured in twips, so it scales with the display.
+- **DPI and theme.** The process is per-monitor DPI aware (v2) before any window exists; fonts and
+  layout are rebuilt on `WM_DPICHANGED`. Light and dark palettes follow the Windows app mode (or the
+  *Appearance* preference); the title bar uses DWM dark mode and the scroll bars the dark Explorer
+  theme. Focus rectangles appear once the keyboard is used, as elsewhere in Windows.
+- **Requests.** Each tab numbers its requests and drops a response to an older one. The Overview
+  first asks with `wait_ms = 0` (the stored or assembled summary at once) and, while the model is
+  writing (`pending`), once more with `wait_ms = 120000`. The status bar asks `GetStatus` every 3
+  seconds while the window is visible.
+- **Dialogs.** Consent, installation, deletion and About are task dialogs. Deleting runs the purge
+  on a worker thread and reports the result in the status bar.
+- **Preferences.** `HKCU\Software\WARP\UI`: `Appearance` (0 follows Windows, 1 light, 2 dark) and
+  `RawResponses` (0 or 1).
+
+## 14. Privacy and security
 
 - **What is kept:** activity metadata (names, paths, titles, URLs, times, engagement) and the
   summaries. Document, image and page **content is never stored**: it exists only in the worker's
@@ -507,7 +548,7 @@ is never on a request path except an explicit `GetContextSummary` wait. See [API
 - **Prompt injection:** content is tokenized without special tokens, is labeled as data, cannot
   change the output format (grammar), and the output is validated and redacted.
 
-## 14. Failure handling
+## 15. Failure handling
 
 | Failure | Behaviour |
 | --- | --- |
@@ -517,12 +558,12 @@ is never on a request path except an explicit `GetContextSummary` wait. See [API
 | Unusable model output | Fallback summary with the rejection reason |
 | Content worker crash or hang (a broken filter or file) | Killed at the timeout; retried like a generation failure, then a metadata summary |
 | Password-protected, empty, binary, cloud-only, too-large files | Metadata summary with the reason; never retried until the file changes |
-| Pause | Running generation cancelled within a second; resumes on Resume |
+| Pause | Running generation cancelled within a second; nothing it was writing is stored; work (including a cut-short digest) resumes on Resume |
 | Purge or clear while summarizing | The written summary is discarded; queued page text is dropped |
-| WARP exits or crashes | The job objects kill the workers; pending subjects are recovered at the next start |
+| WARP exits or crashes | The job objects kill the workers; a cut-short context summary is not stored; pending subjects and the last hour's digest are redone at the next start |
 | Database corrupt | Quarantined at open and recreated |
 
-## 15. Performance
+## 16. Performance
 
 Measured on one processor core of a Snapdragon X Elite (X1E80100), Qwen3.5 at Q4_K_M, ARM64 build
 (details and method in [TESTING.md](TESTING.md#measured-results)):
@@ -544,11 +585,13 @@ comparable to one document. The main process uses about 60 MB (working set); the
 after five idle minutes. Because workers run at below-normal priority on one processor, these times
 grow when that processor is busy with other work - by design, summaries yield to the user.
 
-## 16. Source map
+## 17. Source map
 
 | File | Responsibility |
 | --- | --- |
-| `WARP!.cpp` | Entry point, worker dispatch, CPU limit, wiring, tray UI, CLI |
+| `WARP!.cpp` | Entry point, worker dispatch, CPU limit, wiring, tray, CLI |
+| `MainWindow.*` | The window: layout, DPI, theme, drawing, menus, task dialogs, requests |
+| `UiViews.*` | Views built from API responses, and their RTF |
 | `CpuLimit.*` | Processor selection and pinning |
 | `WorkerIpc.*` | Sandboxed worker processes, job objects, framed pipe protocol |
 | `ContentExtract.*` | Content worker: IFilter, OOXML, plain text, WIC |

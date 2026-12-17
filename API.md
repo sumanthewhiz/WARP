@@ -392,8 +392,8 @@ What the user was doing in a period. Activity scope.
 | `ready` | `brief` and `detailed` are final - stored (`cached: true`) or just written |
 | `pending` | The model is still writing them; `brief` and `detailed` hold a deterministic summary of the same items meanwhile. Ask again later (or pass `wait_ms`) |
 | `empty` | Nothing significant was used in the period |
-| `paused` | Capture is paused; the deterministic summary is returned |
-| `unavailable` | Summaries are turned off or the engine is not running; the deterministic summary is returned when there is one |
+| `paused` | Capture is paused (also when it was paused while the model was writing this summary); the deterministic summary is returned |
+| `unavailable` | Summaries are turned off or the engine is not running (or stopped while writing); the deterministic summary is returned when there is one |
 
 How it works: WARP ranks the items used in the period by engagement, keeps the most significant
 ones (at least one of each kind present first, then the rest - up to 20 for the brief summary, 10

@@ -18,7 +18,6 @@
 #define WM_TRAYICON				(WM_USER + 1)
 #define IDM_TRAY_OPEN			200
 #define IDM_TRAY_EXIT			201
-#define IDC_STATUS_TEXT			202
 #define IDM_TRAY_STATUS			210
 #define IDM_TRAY_PAUSE_1H		211
 #define IDM_TRAY_PAUSE_TOMORROW	212
@@ -37,22 +36,6 @@
 #define WM_APP_SHUTDOWN			(WM_APP + 4)   // installer / shutdown event asked us to exit
 
 // Main window controls
-#define IDC_RESPONSE			412
-#define IDB_TOGGLE_THEME		413
-#define IDB_CLEAR_HISTORY		414
-#define IDC_WINDOW_COMBO		450
-#define IDC_CHK_DOCUMENTS		451
-#define IDC_CHK_IMAGES			452
-#define IDC_CHK_APPS			453
-#define IDC_CHK_WEB				454
-#define IDC_CHK_DETAILED		455
-#define IDC_CHK_RAW_JSON		456
-#define IDB_SHOW_ACTIVITY		457
-#define IDB_SUMMARIZE_CONTEXT	458
-#define IDB_CONTEXT_HISTORY		459
-#define IDC_EDIT_SEARCH			460
-#define IDB_SEARCH				461
-#define IDB_SHOW_STATUS			462
 
 #ifndef IDC_STATIC
 #define IDC_STATIC				-1

@@ -123,18 +123,28 @@ WARP runs in the background. Its tray icon shows whether it is recording, paused
 *Pause until tomorrow* (06:00) or *Resume recording*; *Delete activity* → last 15 minutes, last hour,
 today, or everything; *Exit* (until the next sign-in).
 
-**Window.** Choose a time window and the kinds of items (documents, images, apps, web pages), then:
+**Window.** Five tabs, each with only the controls it uses:
 
-| Button | Shows |
-| --- | --- |
-| Show Activity | What you used in the window, newest first, each with its summary |
-| Summarize Context | The brief context summary of the window (and the detailed one with *Detailed*), with the items it is based on |
-| Context History | Stored summaries of past periods, including the hourly digests |
-| Search | Items whose names or summaries match the text |
-| Status | Health: capture sources, the summary engine and model, the CPU limit, storage |
+| Tab | Shows | Controls |
+| --- | --- | --- |
+| Overview | The summary of a period - *In brief* and *In detail* - with the items it is based on and their one-line summaries, and whether the model wrote it | Period, kinds of items, Refresh |
+| Activity | What you used, newest first and grouped by day: each item, what you did with it (opened, edited, visited, launched, how long) and its summary | Period, kinds, *Details* (the 2-3 sentence summaries), Refresh |
+| Summaries | Stored overviews of past periods, including the hourly digests | Period (24 hours, 7 or 30 days), *Details*, Refresh |
+| Search | Items whose names or summaries match, with where they are and when they were last used | Search box, kinds, *Details*, Search |
+| Status | Health in plain language: each capture source, the model and its queue, the one-core limit, storage, log warnings | *Copy details* (the full status as JSON), Refresh |
 
-*Raw JSON* shows the API responses unformatted; *Clear History* deletes everything; *Dark Mode*
-switches the theme.
+The header has *Pause* (for 15 minutes, 1 hour or until tomorrow morning) / *Resume*, and the
+**⋯** menu: *Delete activity* (last 15 minutes, last hour, today, or everything - always confirmed
+first), *Appearance* (use the Windows setting, light or dark), *Show raw API responses* (each tab
+shows the response it was built from, with local times), *About WARP* and *Exit WARP*. The status bar
+shows whether WARP is recording, what the model is doing and how much is waiting, and the processor
+WARP runs on.
+
+Keyboard: **Ctrl+1** to **Ctrl+5** switch tabs, **Ctrl+F** searches, **F5** refreshes, **Enter** runs a
+search and **Esc** clears it; **Tab** moves between controls. The window is per-monitor DPI aware and
+follows the Windows light or dark mode unless *Appearance* says otherwise. Its preferences are kept
+under `HKCU\Software\WARP\UI`: `Appearance` (0 follows Windows, 1 light, 2 dark) and
+`RawResponses` (0 or 1).
 
 ### Command line
 
@@ -239,7 +249,7 @@ work, and no work on battery if you turn `SummarizeOnBattery` off.
 | Model memory while working (documents / images) | 1.4 / 1.8 GB | 2.1 / 3.0 GB |
 
 Measured on one core of a Snapdragon X Elite. Summaries take longer when that core is busy with
-other work: they yield to you. Details: [ARCHITECTURE.md](ARCHITECTURE.md#15-performance).
+other work: they yield to you. Details: [ARCHITECTURE.md](ARCHITECTURE.md#16-performance).
 
 ## For app developers
 
@@ -280,7 +290,7 @@ and every test. In short:
 
 ```powershell
 msbuild tests\WarpTests.vcxproj /p:Configuration=Release /p:Platform=x64 /m
-build\tests\x64\Release\WarpTests.exe                                     # 169 native tests
+build\tests\x64\Release\WarpTests.exe                                     # 179 native tests
 python tests\eval\summary_quality.py --warp-exe "x64\Release\WARP!.exe"   # summary quality gates
 python tests\run_tests.py                                                 # Python tests
 ```
@@ -293,7 +303,8 @@ integration test, and publishes signed (when configured) packages with `SHA256SU
 
 | Path | Contents |
 | --- | --- |
-| `WARP!.cpp` | Entry point, worker dispatch, CPU limit, tray UI, command line |
+| `WARP!.cpp` | Entry point, worker dispatch, CPU limit, tray, command line |
+| `MainWindow.*`, `UiViews.*` | The window; the views built from API responses (unit-tested without a window) |
 | `CpuLimit.*`, `WorkerIpc.*` | Single-processor pinning; sandboxed helper processes and their protocol |
 | `ContentExtract.*`, `InferenceWorker.*` | The content and inference helper processes |
 | `SummaryEngine.*`, `SummaryPrompts.*`, `AppCatalog.*` | Summary scheduling, prompts and validation, the app catalog |

@@ -304,6 +304,7 @@ struct SummaryEngine::ContextTask
     uint32_t kinds = SUBJECT_ALL;
     std::vector<WindowSubject> brief, detailed;      // inputs
     bool done = false;
+    bool interrupted = false;                        // cut short by a pause or shutdown; nothing was stored
     ContextSummaryRow row;
 };
 
@@ -374,7 +375,11 @@ void SummaryEngine::Stop()
         std::lock_guard<std::mutex> lk(m_mtx);
         if (!m_thread.joinable()) return;
         m_stop = true;
-        for (auto& kv : m_contextTasks) kv.second->done = true;
+        for (auto& kv : m_contextTasks)
+        {
+            kv.second->interrupted = true;
+            kv.second->done = true;
+        }
     }
     if (m_cancel) SetEvent(m_cancel);
     m_cv.notify_all();
@@ -603,9 +608,15 @@ void SummaryEngine::Loop()
             if (!blocked) have = PopJob(job, lk);
             else
             {
-                // While blocked only context requests are answered (with deterministic summaries).
+                // While blocked only context requests are answered (with deterministic summaries). Hourly
+                // digests are stored, so they wait for the model - unless summaries are turned off.
+                bool summariesOn = false;
+                {
+                    std::lock_guard<std::mutex> c(m_cfgMtx);
+                    summariesOn = m_cfg.enabled;
+                }
                 for (auto it = m_queue.begin(); it != m_queue.end(); ++it)
-                    if (it->type == Job::Context)
+                    if (it->type == Job::Context && !(summariesOn && it->context && it->context->kind == "hourly"))
                     {
                         job = std::move(*it);
                         m_queuedKeys.erase(std::to_string((int)job.type) + "|" + job.key);
@@ -1657,8 +1668,17 @@ SummaryEngine::ContextResult SummaryEngine::GetContext(const ContextRequest& r)
         res.id = task->row.id;
         res.generatedMs = task->row.createdMs;
     }
+    else if (task->done && task->interrupted) res.status = m_stop ? "unavailable" : "paused";
     else res.status = task->done ? "ready" : "pending";
     return res;
+}
+
+// Only the task itself leaves the map: a digest is never in it, so another request with the same
+// signature may be (m_mtx held).
+void SummaryEngine::ForgetContextTask(const std::shared_ptr<ContextTask>& task)
+{
+    auto it = m_contextTasks.find(task->signature);
+    if (it != m_contextTasks.end() && it->second == task) m_contextTasks.erase(it);
 }
 
 void SummaryEngine::ProcessContext(const Job& j)
@@ -1670,13 +1690,37 @@ void SummaryEngine::ProcessContext(const Job& j)
         m_status.currentJob = "context: " + task->scope;
     }
     const auto t0 = std::chrono::steady_clock::now();
+    if (task->kind == "hourly")
+    {
+        // A digest waits behind fresh work: summarize its items as they are now, with the summaries
+        // written since it was queued.
+        const std::vector<WindowSubject> all = m_store->WindowSubjects(task->startMs, task->endMs, task->kinds, 96);
+        if (!all.empty())
+        {
+            task->brief = Select(all, 20);
+            task->detailed = Select(all, 10);
+            task->signature = Signature(task->scope, task->endMs - task->startMs, task->brief, false);
+        }
+    }
     const SummaryPrompts::ContextInput briefIn = ContextInputFor(task->startMs, task->endMs, task->brief);
     const SummaryPrompts::ContextInput detailedIn = ContextInputFor(task->startMs, task->endMs, task->detailed);
     std::string brief = SummaryPrompts::FallbackContext(briefIn, false);
     std::string detailed = SummaryPrompts::FallbackContext(detailedIn, true);
     int fromModel = 0;
+    bool interrupted = false;
     std::string modelReason;
-    if (!Blocked() && ModelUsable(modelReason))
+    if (Blocked())
+    {
+        // Paused or on battery: a digest waits for the model (it is assembled only when summaries are
+        // off), and callers waiting for an overview while paused are told so.
+        bool summariesOn = false;
+        {
+            std::lock_guard<std::mutex> c(m_cfgMtx);
+            summariesOn = m_cfg.enabled;
+        }
+        interrupted = task->kind == "hourly" ? summariesOn : m_paused.load();
+    }
+    else if (ModelUsable(modelReason))
     {
         for (int part = 0; part < 2; ++part)
         {
@@ -1686,7 +1730,7 @@ void SummaryEngine::ProcessContext(const Job& j)
             if (!Generate(SummaryPrompts::BuildContextRequest(isDetailed ? detailedIn : briefIn, isDetailed), std::string(), 0, 0,
                           out, stats, err, cancelled))
             {
-                if (cancelled) break;
+                if (cancelled) { interrupted = true; break; }
                 WARP_LOG_WARN("summary", "context %s summary failed: %s", isDetailed ? "detailed" : "brief", err.c_str());
                 continue;
             }
@@ -1698,6 +1742,29 @@ void SummaryEngine::ProcessContext(const Job& j)
             }
             else WARP_LOG_WARN("summary", "context summary rejected (%s)", why.c_str());
         }
+    }
+    if (interrupted)
+    {
+        // Paused or stopping: a summary cut short is never stored, or the cache would serve half of
+        // it as final. Waiting callers get the assembled summary; a digest is written once work resumes.
+        WARP_LOG_INFO("summary", "context summary interrupted after %d of 2 parts; %s", fromModel,
+                      task->kind == "hourly" ? "the digest is written later" : "nothing stored");
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            if (task->kind == "hourly")
+            {
+                if (!m_stop) Push(j);
+            }
+            else
+            {
+                task->interrupted = true;
+                task->done = true;
+                ForgetContextTask(task);
+            }
+        }
+        if (task->kind != "hourly") m_lastRefreshCoarse.clear();      // a cut-short refresh runs again
+        m_doneCv.notify_all();
+        return;
     }
     ContextSummaryRow row;
     row.startMs = task->startMs;
@@ -1728,7 +1795,7 @@ void SummaryEngine::ProcessContext(const Job& j)
         std::lock_guard<std::mutex> lk(m_mtx);
         task->row = row;
         task->done = true;
-        m_contextTasks.erase(task->signature);
+        ForgetContextTask(task);
     }
     m_doneCv.notify_all();
 }

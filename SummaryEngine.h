@@ -92,7 +92,7 @@ public:
         int64_t     startMs = 0, endMs = 0;
         std::string scope;
         std::string signature;
-        std::string brief, detailed, method;   // method: model | extractive
+        std::string brief, detailed, method;   // method: model | mixed (one text from the model) | extractive
         std::string model;
         int64_t     id = 0, generatedMs = 0;
         std::vector<WindowSubject> items;      // the selected inputs, most significant first
@@ -175,6 +175,7 @@ private:
     void ProcessPage(const Job& j);
     void ProcessWebMetadata(const Job& j);
     void ProcessContext(const Job& j);
+    void ForgetContextTask(const std::shared_ptr<ContextTask>& task);   // m_mtx held
     void Housekeeping();                 // hourly digests, current-window refresh, recovery, idle workers
 
     // Model calls; false + reason on failure. `cancelled` is set when the work was abandoned.

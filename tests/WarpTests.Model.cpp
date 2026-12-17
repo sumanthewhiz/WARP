@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace
 {
@@ -264,6 +265,61 @@ TEST(Model, PausingCancelsTheRunningGenerationPromptly)
     CHECK_EQ(s.summaryId, (int64_t)0);
     f.engine.SetPaused(false);
     CHECK_EQ(f.WaitForSummary(EntityKey::FileKey(doc), 600000).method, std::string("model"));
+}
+
+TEST(Model, AnOverviewCutShortByAPauseIsNeverStoredAndIsWrittenWholeAfterwards)
+{
+    const std::wstring appDir = wt::RequireModels();
+    ModelFixture f(appDir);
+    REQUIRE(f.open);
+    // Two apps from the catalog: their summaries need no model, so the overview is the model's only work.
+    const int64_t now = wt::NowMs();
+    for (const wchar_t* exe : { L"C:\\Windows\\System32\\notepad.exe", L"C:\\Windows\\System32\\mspaint.exe" })
+    {
+        LaunchEventRecord launch;
+        launch.exePath = exe;
+        launch.exeName = EntityKey::BaseName(exe);
+        launch.ctx.confidence = 0.95;
+        f.store.RecordLaunch(std::move(launch));
+        REQUIRE(f.WaitForSummary(StoreUtil::AppEntityKey(exe, L""), 60000).method == "catalog");
+    }
+    SummaryEngine::ContextRequest r;
+    r.startMs = now - 3600000;
+    r.endMs = now + 60000;
+    r.waitMs = 900000;
+    SummaryEngine::ContextResult cut;
+    std::thread waiter([&] { cut = f.engine.GetContext(r); });
+    struct Join
+    {
+        SummaryEngine& engine;
+        std::thread&   t;
+        ~Join() { if (t.joinable()) { engine.Stop(); t.join(); } }   // a failed REQUIRE never leaves the caller waiting
+    } join{ f.engine, waiter };
+    // Pause once the brief text is written and the model is on the detailed one.
+    const ULONGLONG until = GetTickCount64() + 600000;
+    for (;;)
+    {
+        const SummaryEngine::Status st = f.engine.GetStatus();
+        if (st.lastModelSeconds > 0 && st.modelState == "running" && st.currentJob.rfind("context", 0) == 0) break;
+        REQUIRE(GetTickCount64() < until);
+        Sleep(50);
+    }
+    Sleep(300);
+    f.engine.SetPaused(true);
+    waiter.join();
+    std::printf("    cut short: [%s/%s] %s\n", cut.status.c_str(), cut.method.c_str(), cut.brief.c_str());
+    CHECK_EQ(cut.status, std::string("paused"));
+    CHECK_EQ(cut.method, std::string("extractive"));
+    CHECK(f.store.ListContextSummaries(r.startMs - 1000, r.endMs + 1000, "window", 10).empty());   // never half an overview
+    f.engine.SetPaused(false);
+    SummaryEngine::ContextRequest again = r;
+    again.waitMs = 600000;
+    const SummaryEngine::ContextResult whole = f.engine.GetContext(again);
+    std::printf("    after resuming [%s/%s]\n      brief: %s\n      detailed: %s\n", whole.status.c_str(), whole.method.c_str(),
+                whole.brief.c_str(), whole.detailed.c_str());
+    CHECK_EQ(whole.status, std::string("ready"));
+    CHECK(whole.method == "model" || whole.method == "mixed");
+    CHECK(!f.store.ListContextSummaries(r.startMs - 1000, r.endMs + 1000, "window", 10).empty());
 }
 
 TEST(Model, InferenceRunsOnOneProcessorInALowIntegrityWorker)
