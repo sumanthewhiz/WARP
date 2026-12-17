@@ -76,6 +76,7 @@ function Get-VerifiedFile([string]$Uri, [string]$Out, $Entry, [string]$Label) {
         Write-Host ("  {0,-34} up to date" -f $Label)
         return
     }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $Out) -Force | Out-Null   # both from the cache and downloaded
     $cached = $null
     if ($CacheDir -and $sha) {
         New-Item -ItemType Directory -Path $CacheDir -Force | Out-Null
@@ -86,7 +87,6 @@ function Get-VerifiedFile([string]$Uri, [string]$Out, $Entry, [string]$Label) {
             return
         }
     }
-    New-Item -ItemType Directory -Path (Split-Path -Parent $Out) -Force | Out-Null
     $tmp = "$Out.download"
     Invoke-WithRetry { Invoke-WebRequest -Uri $Uri -OutFile $tmp -Headers $headers -TimeoutSec 3600 | Out-Null } "download of $Label" | Out-Null
     $actualSize = (Get-Item -LiteralPath $tmp).Length

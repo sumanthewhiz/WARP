@@ -95,7 +95,10 @@ TRAY ICON
     Exit                   stop WARP until your next sign-in
 
   The window shows your activity with its summaries, summarizes any
-  period, lists past summaries and searches names and summaries.
+  period, lists past summaries and searches names and summaries. Its
+  tabs are Overview, Activity, Summaries, Search and Status (Ctrl+1 to
+  Ctrl+5); it follows the Windows light or dark mode unless you choose
+  one under "..." > Appearance.
 
 
 COMMAND LINE

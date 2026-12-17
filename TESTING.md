@@ -294,8 +294,7 @@ same PC, while it was in normal use):
   core); the main process used 59 MB (working set).
 - A Markdown file registered as recently opened became a subject 2.2 s later; its model summary
   arrived after 154 s, behind summary work that was already queued.
-- A context summary of the last hour was written by the 2B model from 15 items; the window's
-  Activity, Summarize Context, Status and Dark Mode views rendered correctly.
+- A context summary of the last hour was written by the 2B model from 15 items.
 - The PowerShell client in [API.md](API.md#powershell--net) worked unchanged.
 - Shutting down through `Local\WARP-ShutdownRequest` exited with code 0 and took the helper
   processes with it.
