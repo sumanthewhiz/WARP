@@ -22,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "ActivityStore.h"
 
@@ -85,6 +86,12 @@ public:
     // Display title: invisible chars removed, Unicode spaces collapsed, browser suffix / private
     // markers / Edge "and N more pages" / leading unread counters stripped.
     static std::wstring NormalizeTitle(const std::wstring& rawTitle, const std::wstring& browserName = std::wstring());
+    // A browser profile's name after the page title (Edge with several profiles: "Page - Work"): one trailing
+    // " - <name>" is removed when <name> is one of `profileNames` (case-insensitive).
+    static std::wstring StripProfileName(const std::wstring& title, const std::vector<std::wstring>& profileNames);
+    // Profile names in a Chromium "Local State" file (profile.info_cache: name and shortcut_name), only when it has
+    // more than one profile - a browser names the profile in its window titles only then. Empty otherwise.
+    static std::vector<std::wstring> ProfileNamesFromLocalState(const std::string& localStateJson);
     // De-dup key of a normalized title: lowercase, digits and emptied brackets removed.
     static std::wstring TitleDedupKey(const std::wstring& normalizedTitle);
     static bool TitleMarksPrivate(const std::wstring& rawTitle);

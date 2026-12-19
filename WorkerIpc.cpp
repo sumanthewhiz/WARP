@@ -349,6 +349,7 @@ namespace WorkerIpc
 
     void WorkerProcess::CloseHandles()
     {
+        if (m_job) CpuLimit::UntrackJob(m_job);
         for (HANDLE* h : { &m_pipe, &m_abort, &m_process, &m_job, &m_ioEvent })
             if (*h) { CloseHandle(*h); *h = nullptr; }
         m_pid = 0;
@@ -405,6 +406,9 @@ namespace WorkerIpc
         if (o.preferLowIntegrity)
         {
             if (Launch(o, true, true, e) || Launch(o, true, false, e)) return true;
+            // A handshake that only timed out (a busy processor, a slow disk) says nothing about whether low
+            // integrity works: one more, patient attempt before running the worker at medium integrity.
+            if (e.find("(timeout") != std::string::npos && Launch(o, true, true, e, 120000)) return true;
             m_sandbox.degraded = "low integrity unavailable: " + e;
         }
         std::string e2;
@@ -417,7 +421,7 @@ namespace WorkerIpc
         return false;
     }
 
-    bool WorkerProcess::Launch(const LaunchOptions& o, bool lowIntegrity, bool uiLimits, std::string& error)
+    bool WorkerProcess::Launch(const LaunchOptions& o, bool lowIntegrity, bool uiLimits, std::string& error, DWORD handshakeMs)
     {
         CloseHandles();
         const std::wstring exe = o.exePath.empty() ? ThisExe() : o.exePath;
@@ -500,6 +504,8 @@ namespace WorkerIpc
             CloseHandles();
             return false;
         }
+        // A worker on WARP's processor follows it when the balancer moves WARP (an explicit mask stays put).
+        if (!o.affinity) CpuLimit::TrackJob(m_job);
         if (uiLimits)
         {
             JOBOBJECT_BASIC_UI_RESTRICTIONS ui = {};
@@ -627,7 +633,7 @@ namespace WorkerIpc
         // Handshake: the worker reports the integrity level it actually runs at.
         Frame hello;
         Frame none;
-        Result r = Call(none, hello, 20000, nullptr, 0);
+        Result r = Call(none, hello, handshakeMs, nullptr, 0);
         if (r != Result::Ok || hello.header.find("\"hello\"") == std::string::npos)
         {
             error = std::string("worker handshake failed (") + ResultName(r) + ", exit " + std::to_string(ExitCode()) + ")";

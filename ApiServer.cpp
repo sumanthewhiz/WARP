@@ -580,6 +580,7 @@ namespace
     void WriteSubject(Writer& w, const SubjectInfo& s)
     {
         w.Key("subject").BeginObject().KV("key", s.key).KV("kind", s.kind).KV("display", s.display);
+        if (!s.context.empty()) w.KV("context", s.context);
         if (!s.locator.empty()) w.KV("locator", s.locator);
         if (!s.host.empty()) w.KV("host", s.host);
         w.KV("first_seen_ms", s.firstMs).KV("last_seen_ms", s.lastMs).KV("state", s.state);
@@ -590,6 +591,7 @@ namespace
          .KV("method", s.method);
         if (!s.source.empty()) w.KV("source", s.source);
         if (!s.model.empty()) w.KV("model", s.model);
+        if (s.sourceModifiedMs > 0) w.KV("modified_ms", s.sourceModifiedMs);
         w.KV("truncated_input", s.truncated).KV("generated_ms", s.summaryCreatedMs).EndObject();
     }
 
@@ -731,6 +733,7 @@ std::string ApiServer::QueryActivity(const Value& req)
         if (a.activeSecs >= 0) w.KV("active_secs", (int64_t)a.activeSecs);
         w.Key("subject").BeginObject().KV("key", a.subjectKey).KV("kind", a.subjectKind).KV("display", a.subjectDisplay)
          .KV("state", a.subjectState);
+        if (!a.subjectContext.empty()) w.KV("context", a.subjectContext);
         if (!a.subjectLocator.empty()) w.KV("locator", a.subjectLocator);
         w.EndObject();
         if (!a.summaryId) w.KNull("summary");
@@ -738,7 +741,9 @@ std::string ApiServer::QueryActivity(const Value& req)
         {
             w.Key("summary").BeginObject().KV("id", a.summaryId).KV("brief", a.brief);
             if (detailed) w.KV("detailed", a.detailed);
-            w.KV("method", a.method).EndObject();
+            w.KV("method", a.method);
+            if (a.sourceModifiedMs > 0) w.KV("modified_ms", a.sourceModifiedMs);
+            w.EndObject();
         }
         w.EndObject();
     }
@@ -826,7 +831,8 @@ std::string ApiServer::GetContextSummary(const Value& req)
     Writer w(out);
     w.BeginObject().KV("api_version", (int64_t)kApiVersion).KV("ok", true).Key("context").BeginObject()
      .KV("status", res.status).KV("cached", res.cached).KV("start_ms", res.startMs).KV("end_ms", res.endMs)
-     .KV("scope", res.scope).KV("brief", res.brief).KV("detailed", res.detailed).KV("method", res.method);
+     .KV("scope", res.scope).KV("brief", res.brief).KV("detailed", res.detailed).KV("method", res.method)
+     .KV("stale", res.stale).KV("updating", res.updating);
     if (!res.model.empty()) w.KV("model", res.model);
     if (res.id) w.KV("id", res.id).KV("generated_ms", res.generatedMs);
     if (!res.signature.empty()) w.KV("signature", res.signature);
@@ -840,6 +846,7 @@ std::string ApiServer::GetContextSummary(const Value& req)
              .KV("active_secs", (int64_t)i.activeSecs).KV("opens", (int64_t)i.opens).KV("edits", (int64_t)i.edits)
              .KV("visits", (int64_t)i.visits).KV("launches", (int64_t)i.launches).KV("last_ms", i.lastMs);
             if (!i.app.empty()) w.KV("app", i.app);
+            if (!i.subject.context.empty()) w.KV("context", i.subject.context);
             w.KV("summary_status", i.subject.summaryId ? "ready" : "pending");
             if (i.subject.summaryId) w.KV("brief", i.subject.brief);
             w.EndObject();
@@ -1078,7 +1085,8 @@ std::string ApiServer::GetStatus(const ApiClient& c)
          .KV("batches", (uint64_t)st.batches).KV("write_errors", (uint64_t)st.writeErrors).KV("last_commit_utc", st.lastCommitUtc)
          .KV("change_seq", st.changeSeq).KV("reset_seq", st.resetSeq)
          .KV("raw_retention_days", (int64_t)st.rawRetentionDays).KV("summary_retention_days", (int64_t)st.summaryRetentionDays)
-         .KV("subjects", subjects).KV("summaries", summaries).KV("context_summaries", contexts).EndObject();
+         .KV("subjects", subjects).KV("summaries", summaries).KV("context_summaries", contexts)
+         .KV("withheld", (uint64_t)st.withheld).EndObject();
     }
     if (m_deps.engine)
     {
@@ -1095,6 +1103,7 @@ std::string ApiServer::GetStatus(const ApiClient& c)
         w.KV("queued", (int64_t)e.queued).KV("queued_fresh", (int64_t)e.queuedFresh).KV("queued_backlog", (int64_t)e.queuedBacklog)
          .KV("queued_context", (int64_t)e.queuedContext).KV("summarized", e.summarized).KV("fallbacks", e.fallbacks)
          .KV("failures", e.failures).KV("context_summaries", e.contexts).KV("catalog_hits", e.catalogHits).KV("skipped", e.skipped)
+         .KV("reused", e.reused).KV("withheld", e.withheld)
          .KV("last_summary_ms", e.lastSummaryMs).KV("last_model_seconds", e.lastModelSeconds)
          .KV("app_catalog_entries", (int64_t)e.appCatalogEntries)
          .Key("workers").BeginObject().KV("inference_pid", (uint64_t)e.inferencePid).KV("inference_integrity", e.inferenceIntegrity)

@@ -154,20 +154,6 @@ namespace
         return true;
     }
 
-    // OLE compound file signature (D0 CF 11 E0 A1 B1 1A E1).
-    bool IsCompoundFile(const std::wstring& path)
-    {
-        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                               OPEN_EXISTING, 0, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return false;
-        unsigned char sig[8] = {};
-        DWORD n = 0;
-        const bool ok = ReadFile(h, sig, sizeof(sig), &n, nullptr) && n == sizeof(sig);
-        CloseHandle(h);
-        static const unsigned char kOle[8] = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
-        return ok && memcmp(sig, kOle, sizeof(sig)) == 0;
-    }
-
     // The IFilter class registered for an extension: HKCR\<ext>\PersistentHandler ->
     // HKCR\CLSID\<handler>\PersistentAddinsRegistered\{IID_IFilter} -> filter CLSID.
     bool RegisteredFilterClsid(const std::wstring& ext, CLSID& clsid)
@@ -548,7 +534,7 @@ namespace
         const size_t budget = maxChars * 2 + 512;   // raw characters before normalization
         // An encrypted Office Open XML file (password to open, or rights-managed) is an OLE compound
         // file wrapping the encrypted package: report it without handing it to any filter.
-        if (ContentExtract::IsOfficeOpenXml(ext) && IsCompoundFile(path))
+        if (ContentExtract::IsOfficeOpenXml(ext) && ContentExtract::IsCompoundFile(path))
         {
             resp.header = ErrorHeader("password_protected", "encrypted package");
             return resp;
@@ -644,6 +630,20 @@ namespace ContentExtract
         if (!ext.empty() && ext[0] != L'.') ext.insert(ext.begin(), L'.');
         auto it = ExtTable().find(ext);
         return it == ExtTable().end() ? std::string("file") : std::string(it->second.label);
+    }
+
+    // OLE compound file signature (D0 CF 11 E0 A1 B1 1A E1).
+    bool IsCompoundFile(const std::wstring& path)
+    {
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        unsigned char sig[8] = {};
+        DWORD n = 0;
+        const bool ok = ReadFile(h, sig, sizeof(sig), &n, nullptr) && n == sizeof(sig);
+        CloseHandle(h);
+        static const unsigned char kOle[8] = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
+        return ok && memcmp(sig, kOle, sizeof(sig)) == 0;
     }
 
     bool IsOfficeOpenXml(const std::wstring& extIn)

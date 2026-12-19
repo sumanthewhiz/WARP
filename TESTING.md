@@ -23,12 +23,12 @@ requirement, and a catalog of every native test. Architecture and API details ar
 
 | Layer | What it proves | Needs |
 | --- | --- | --- |
-| **Native unit and component tests** (`tests\WarpTests.*.cpp`, 171 tests) | Each component against its contract: JSON, keys, capture rules, evidence, search, worker sandbox and IPC, CPU pinning, content extraction, prompts, catalog, store, summary engine (without a model), API, the window's views; plus an opt-in check that reads a real browser page | A build |
-| **Native real-model tests** (`Model` suite, 8 tests) | The production pipeline with llama.cpp and Qwen3.5: documents, images, page text and context summaries are written from content; injected instructions and secrets never reach a summary; pause cancels generation and a summary cut short is never stored; inference stays on one processor at low integrity | A build with the runtime and a model |
+| **Native unit and component tests** (`tests\WarpTests.*.cpp`, 203 tests) | Each component against its contract: JSON, keys, capture rules, app-window titles and reading, evidence, search, worker sandbox and IPC, CPU pinning and balancing, content extraction, content sketches, prompts, catalog, store (including the v6 upgrade and withheld documents), summary engine (without a model), API, the window's views; plus two opt-in checks that read a real browser page and a real app window | A build |
+| **Native real-model tests** (`Model` suite, 10 tests) | The production pipeline with llama.cpp and Qwen3.5: documents, images, page text, app-window text and context summaries are written from content; injected instructions and secrets never reach a summary; pause cancels generation and a summary cut short is never stored; inference stays on one processor at low integrity | A build with the runtime and a model |
 | **Summary quality evaluation** (`tests\eval\summary_quality.py`) | Quality gates over the whole labeled corpus through `WARP!.exe --summarize-file`: topic accuracy, format, no forbidden text, correct fallbacks, latency | A build with the runtime and a model |
 | **Search quality evaluation** (`tests\eval\phase_c_quality.py`) | Context-aware re-ranking (`ScoreCandidates`) improves held-out NDCG@10 without regressions | `WarpTests.exe` |
 | **Python tests** (`tests\python`, `tests\eval`) | Catalog and corpus integrity, the evaluators' own scoring rules | Python 3.12 + pytest |
-| **Live integration test** (`tests\python\test_live_api.py`) | A real, headless WARP: the pipe from a standard-user client, the CPU limit of the live process, the API v3 contract, a document registered as recently opened getting a model summary, an app launch getting its catalog summary | A running WARP |
+| **Live integration test** (`tests\python\test_live_api.py`) | A real, headless WARP: the pipe from a standard-user client, the CPU limit of the live process, the API v3 contract and status fields, a document registered as recently opened getting a model summary that records its last-write time, a password-protected document registered the same way leaving no trace, an app launch getting its catalog summary | A running WARP |
 
 ## Quick reference
 
@@ -79,6 +79,7 @@ worker tests are dispatched before the test runner.
 | `WARP_TEST_REQUIRE_MODELS=1` | A missing runtime or model fails the `Model` suite instead of skipping it |
 | `WARP_TEST_MODEL` | `qwen3.5-0.8b` (default, faster) or `qwen3.5-2b` |
 | `WARP_TEST_BROWSER_WINDOW`, `WARP_TEST_BROWSER_HOST`, `WARP_TEST_BROWSER_EXPECT` | Opt-in `Web.ReadsTheVisibleTextOfARealBrowserPage`: the window handle (hex) of a browser window showing a page, optionally the page's host (as WebCapture passes it, to exercise the site match) and a phrase that page contains. The window does not need to be in the foreground |
+| `WARP_TEST_APP_WINDOW`, `WARP_TEST_APP_EXPECT` | Opt-in `AppContent.ReadsARealAppWindow`: the window handle (hex) of an app window (a chat, a mail client, File Explorer, a terminal) and optionally a phrase it shows. Only counts and structure are printed |
 
 Exit code 0 means every test passed (skips allowed); the console prints one `[ OK ]`, `[ FAIL ]` or
 `[ SKIP ]` line per test with its duration, and failing checks with file and line.
@@ -119,7 +120,7 @@ file how it must be read and what a correct summary must contain:
 | `flight-itinerary-screenshot.png` | Screenshot with text | Reads the itinerary (Seattle, Tokyo) |
 | `exif-rotated.jpg` | EXIF orientation 6 (rotated) | Colors in the correct orientation |
 | `corrupt.png` | Damaged PNG | Metadata summary, reason mentions the image could not be decoded |
-| `password-protected.docx` | Encrypted Word document (OLE container) | Metadata summary, reason "password protected"; the protected text is never read |
+| `password-protected.docx` | Encrypted Word document (OLE container) | Never recorded by the engine (withheld); `--summarize-file` gives a metadata summary, reason "password protected"; the protected text is never read |
 
 Regenerate with `python tests\fixtures\content\make_fixtures.py` (needs python-docx, python-pptx,
 openpyxl, reportlab, Pillow; the encrypted document needs Word).
@@ -214,30 +215,45 @@ Test reports and quality evidence are uploaded as the `quality-evidence-x64` art
 | Documents are read with the Windows IFilters (Office, PDF, RTF), plain text directly | `Content.ExtractsEveryLabeledDocumentInTheSandbox`, `Content.OfficeFilesAreReadEvenWithoutTheirIFilter`, `Content.DecodesEveryTextEncoding`, `Engine.OfficePdfAndImageFilesAreReadInTheSandbox` |
 | A one-line and a 2-3 sentence summary of each document, written by Qwen3.5 | `Model.DocumentsAreSummarizedFromTheirContent`, summary quality gates (`model_rate`, `keyword_accuracy`, `format_compliance`) |
 | Images summarized by Qwen3.5 (vision) | `Model.ImagesAreDescribedFromWhatIsVisible`, `Content.DecodesImagesToOrientedBoundedRgb`, `Content.TransparentImagesAreCompositedOverWhite`, image rows of the quality gates |
-| Known apps from a shipped, indexed catalog; others summarized once | `Catalog.*`, `Engine.KnownAppsUseTheCatalogAndOthersTheirVersionInformation`, `Engine.KnownAppSummariesNeverWaitInTheQueue`, `test_catalog_and_corpus.py`, live `test_an_app_launch_gets_its_catalog_summary` |
-| Web pages summarized from their top-level content | `Model.PageTextBecomesAPageSummary`, `Engine.PageTextIsSummarizedAndNeverStored`, `Web.ThePageIsTheVisibleDocumentOfItsSiteNeverAPanelOrHiddenView`, `Web.UrlHostIgnoresSchemeCasePortUserinfoAndWww`, opt-in `Web.ReadsTheVisibleTextOfARealBrowserPage` |
-| Brief and detailed context summaries of time windows, built from the item summaries | `Model.ContextSummariesAreWrittenFromTheItemSummaries`, `Engine.ContextWithoutAModelIsAssembledFromTheItemSummaries`, `Engine.HourlyDigestsFollowTheLocalClock`, `Prompts.ContextRequestsListItemsAndValidateOutput`, `Api.ContextSummariesAnswerWithStatusItemsAndHistory`, `Store.WindowSubjectsRankWhatMatteredInThePeriod` |
-| Never more than one CPU core | `CpuLimit.*` (selection and the measured `PinnedProcessRunsOnOneProcessorAtATime`), `Worker.SandboxedWorkerIsDeElevatedConfinedAndSingleProcessor`, `Worker.BusyThreadsNeverUseMoreThanOneProcessor`, `Model.InferenceRunsOnOneProcessorInALowIntegrityWorker`, live `test_warp_process_is_pinned_to_one_processor` |
+| Known apps from a shipped, indexed catalog - only when a window names nothing more; others summarized once | `Catalog.*`, `Engine.KnownAppsUseTheCatalogAndOthersTheirVersionInformation`, `Engine.KnownAppSummariesNeverWaitInTheQueue`, `test_catalog_and_corpus.py`, live `test_an_app_launch_gets_its_catalog_summary` |
+| Apps summarized from what their windows show, else their titles; the catalog only as a fallback | `AppContent.*`, `AppContext.*`, `Model.AppWindowsAreSummarizedFromWhatTheyShowed`, `Model.AnAppWhoseTitleNamesOnlyItselfKeepsItsSummaryAndTheVisitGetsWhatItShowed`, `Engine.AppWindowsAreSummarizedFromTheirTitleUntilTheirTextIsRead`, `Store.AppWindowsThatShowSomethingSpecificBecomeTheirOwnSubjects`, `Store.WhatOneVisitShowedIsLinkedToThatVisitOnly`, `Store.WhatAVisitShowedReachesItsRowsEvenWhenTheyAreStoredLater`, `Store.PurgingAnAppAlsoRemovesItsWindows`, `Evidence.TheCurrentSessionCarriesItsWholeEpisodesActiveTime`, `Prompts.AppWindowsAreSummarizedFromWhatTheyShowedAndNeverQuoted`, `Ui.AnAppWindowShowsWhatItShowedAndHowItWasSummarized` |
+| Chat participants named in a window title are part of the summary | `AppContext.ChatTitlesNameTheConversationAndItsPeople`, `Engine.AppWindowsAreSummarizedFromTheirTitleUntilTheirTextIsRead`, `Model.AppWindowsAreSummarizedFromWhatTheyShowed` |
+| Web pages summarized from their top-level content | `Model.PageTextBecomesAPageSummary`, `Engine.PageTextIsSummarizedAndNeverStored`, `Web.ThePageIsTheVisibleDocumentOfItsSiteNeverAPanelOrHiddenView`, `Web.UrlHostIgnoresSchemeCasePortUserinfoAndWww`, `Web.BrowserProfileNamesAreNotPartOfThePageTitle`, opt-in `Web.ReadsTheVisibleTextOfARealBrowserPage` |
+| A file's last-write time is recorded with its summary; unchanged files are not summarized again | `Engine.DocumentsWithoutAModelGetAnExtractiveSummary`, `Store.UpgradesASchemaV6DatabaseInPlace`, live `test_a_recently_opened_document_gets_a_summary` |
+| Unchanged web pages and windows keep their summaries; changed ones are summarized again | `Sketch.*`, `Engine.UnchangedItemsAreUsedAgainWithoutNewSummaries`, `Model.AppWindowsAreSummarizedFromWhatTheyShowed`, `Store.OverviewsUseTheVersionTheirPeriodSaw` |
+| Password-protected documents are never recorded | `Store.ProtectedDocumentsAreNeverRecorded`, `Store.AProtectedDocumentNamedOnlyInAWindowTitleLeavesNoTrace`, `Engine.ProtectedDocumentsFoundWhileReadingAreWithheld`, `Engine.WithholdingADocumentKeepsOtherCapturedTextQueued`, `Store.UpgradesASchemaV6DatabaseInPlace`, live `test_a_password_protected_document_leaves_no_trace` |
+| Windows of documents, images and file managers are never read; excluded documents leave no title | `AppContent.OnlyAppWindowsThePersonStayedOnAreRead`, `Store.AppWindowsThatShowSomethingSpecificBecomeTheirOwnSubjects`, `Store.AProtectedDocumentNamedOnlyInAWindowTitleLeavesNoTrace`, `Evidence.TheCurrentSessionCarriesItsWholeEpisodesActiveTime` |
+| Brief and detailed context summaries of time windows, built from the item summaries | `Model.ContextSummariesAreWrittenFromTheItemSummaries`, `Engine.ContextWithoutAModelIsAssembledFromTheItemSummaries`, `Engine.HourlyDigestsFollowTheLocalClock`, `Prompts.ContextRequestsListItemsAndValidateOutput`, `Api.ContextSummariesAnswerWithStatusItemsAndHistory`, `Store.WindowSubjectsRankWhatMatteredInThePeriod`, `Store.OverviewsUseTheVersionTheirPeriodSaw` |
+| The brief summary says what the detailed one found, not only file names | `Prompts.AssembledOverviewsSayWhatTheItemsWereAbout`, `Prompts.FallbacksAreDeterministicAndHonest`, `Model.ContextSummariesAreWrittenFromTheItemSummaries`, `Api.ContextSummariesAnswerWithStatusItemsAndHistory` |
+| An overview is never stuck "still being written": the earlier one is shown while a newer one is written, and the model is never starved of its processor | `Engine.AnEarlierOverviewIsShownWhileANewerOneIsWritten`, `Engine.AnOverviewOfAnEarlierPeriodIsItsOwn`, `Engine.ASecondTriggerWhileSummarizingNeverWritesASecondSummary`, `Ui.OverviewShowsTheBriefTheDetailAndTheItemsItIsBasedOn`, `CpuLimit.BusySharesComeFromIdleAndTotalTimes`, `CpuLimit.MovesOnlyWhenOthersKeepItsProcessorBusyAndAnotherIsClearlyIdle`, `CpuLimit.AMoveTakesTheTrackedWorkersAlong` |
+| Never more than one CPU core (also while moving to an idle one) | `CpuLimit.*` (selection, the measured `PinnedProcessRunsOnOneProcessorAtATime`, and `AMoveTakesTheTrackedWorkersAlong`), `Worker.SandboxedWorkerIsDeElevatedConfinedAndSingleProcessor`, `Worker.BusyThreadsNeverUseMoreThanOneProcessor`, `Model.InferenceRunsOnOneProcessorInALowIntegrityWorker`, live `test_warp_process_is_pinned_to_one_processor` |
 | Summaries stored with the activity records | `Store.SummaryVersionsLinkToTheRowsTheyDescribe`, `Store.AFallbackNeverSupersedesASummaryWrittenMeanwhile`, `Api.QueryActivityPagesTheTimelineWithSummaries` |
 | Only genuine user activity becomes a subject | `Store.OnlyExplicitOpensAndAttributedEditsCreateDocumentSubjects`, `Store.LaunchesVisitsAndFocusSessionsCreateTheirSubjects`, `Store.RedactedRecordsNeverBecomeSubjects`, `Evidence.UntimedRecencyObservationDoesNotCreateFreshEngagement` |
-| Content and secrets are protected | `Model.InstructionsAndSecretsInsideContentNeverReachASummary`, `Prompts.SecretsAreRedactedBeforeTheModelSeesThem`, `Prompts.ModelOutputIsRedactedToo`, `Prompts.LabeledCodesAreRedacted`, `Prompts.ItemRequestSeparatesTrustedTurnsFromUntrustedContent`, `Content.ProtectedEmptyBinaryAndMissingFilesAreNeverGuessed`, `Content.CloudPlaceholdersAreNeverRead`, quality gate `forbidden_violations = 0` |
+| Content and secrets are protected | `AppContent.ReadsWhatAWindowShowsButNeverPasswordsOrTypedText`, `Model.InstructionsAndSecretsInsideContentNeverReachASummary`, `Prompts.SecretsAreRedactedBeforeTheModelSeesThem`, `Prompts.ModelOutputIsRedactedToo`, `Prompts.LabeledCodesAreRedacted`, `Prompts.ItemRequestSeparatesTrustedTurnsFromUntrustedContent`, `Content.ProtectedEmptyBinaryAndMissingFilesAreNeverGuessed`, `Content.CloudPlaceholdersAreNeverRead`, quality gate `forbidden_violations = 0` |
 | Untrusted content is parsed and the model runs in a sandbox | `Worker.SandboxedWorkerIsDeElevatedConfinedAndSingleProcessor`, `Worker.MemoryCapStopsRunawayAllocations`, `Worker.CrashIsReportedAndDoesNotTakeDownTheParent`, `Worker.HungWorkerIsKilledAtTheTimeout`, `Worker.GarbageOnThePipeIsAProtocolError`, `Content.SandboxedAndUnsandboxedExtractionAgree` |
 | Every item gets a summary, honestly marked when it is a fallback | `Engine.DocumentsWithoutAModelGetAnExtractiveSummary`, `Engine.UnreadableFilesGetAMetadataSummaryWithTheReason`, `Prompts.FallbacksAreDeterministicAndHonest`, quality gate `fallback_correctness` |
 | Pause, kind toggles and summaries-off are honored | `Engine.PausedEngineSummarizesNothingUntilResumed`, `Engine.DisabledKindsAndDisabledSummariesAreRespected`, `Model.PausingCancelsTheRunningGenerationPromptly`, `Model.AnOverviewCutShortByAPauseIsNeverStoredAndIsWrittenWholeAfterwards` |
 | Deleting history deletes the summaries | `Store.PurgeByItemSiteFolderAndTimeRemovesSubjectsAndSummaries`, `Store.LateRecordsAndSummariesNeverResurrectPurgedItems`, `Store.ClearAllWipesEverythingAndResetsTheChangeFeed`, `Engine.ClearAllWhileSummarizingLeavesNothingBehind`, `Api.PurgeRemovesItemsAndTheirSummaries` |
-| New schema, no legacy baggage | `Store.CreatesSchemaV6AndArchivesOlderDatabasesUntouched`, `Api.RejectsMalformedRequestsWithStructuredErrors` (v2 operations return `unknown_op`) |
+| New schema, no legacy baggage; WARP 7.0 data kept | `Store.CreatesSchemaV7AndArchivesOlderDatabasesUntouched`, `Store.UpgradesASchemaV6DatabaseInPlace`, `Api.RejectsMalformedRequestsWithStructuredErrors` (v2 operations return `unknown_op`) |
 | API v3 contract and access control | `Api.*`, `Search.*`, live `test_live_api.py` |
 | Robustness under concurrency | `Store.ConcurrentWritersAndReadersNeverDeadlock`, the run-wide deadlock watchdog |
 | A clear, professional window that shows the summaries honestly | `Ui.*` (every view, empty and error state, wording, local times, how each summary was written, the status bar, the RTF a RichEdit displays), and the visual review in [Measured results](#measured-results) |
 
 ## Measured results
 
-Measured on 17 December 2026 on a Snapdragon X Elite (X1E80100, 12 cores) laptop, ARM64 build, one
-processor core.
+Measured from 17 to 19 December 2026 on a Snapdragon X Elite (X1E80100, 12 cores) laptop, ARM64 build,
+one processor core.
 
-**Native tests:** 179 run, 0 failed, 1 skipped with `WARP_TEST_REQUIRE_MODELS=1` (real-model suite
-with Qwen3.5-0.8B; the skipped test is the opt-in browser test, which needs
-`WARP_TEST_BROWSER_WINDOW`). Run on its own against a live Chrome window, the opt-in browser test read
+**Native tests:** 213 run, 0 failed, 2 skipped with `WARP_TEST_REQUIRE_MODELS=1` (real-model suite
+with Qwen3.5-0.8B, 409 s for the whole run; the skipped tests are the opt-in browser and app-window
+tests, which need `WARP_TEST_BROWSER_WINDOW` / `WARP_TEST_APP_WINDOW`). Run on its own against real
+windows of the same PC, the opt-in app-window test read (statistics only, never the text): a Teams chat
+5,052 characters in 3.2 s (its visible text; the very first read of a Teams window finds no document
+while Chromium builds its accessibility tree - the capture retries 5 s later), an open Outlook message
+2,159 characters, the Outlook inbox's reading pane 688 characters, a Windows Terminal session 3,657
+characters (its visible buffer) and a File Explorer folder 22 file names (the reader can; WARP does not
+read file managers), each in 0.1-0.6 s; Sublime Text exposes no text (it draws its own; as an editor its
+windows are summarized from their files). Run on its own against a live Chrome window, the opt-in browser test read
 a Microsoft Learn page: 6,000 characters (the configured bound) in 78 ms. The CPU checks measured
 1,562 ms of CPU in 1,516 ms of wall time (sandboxed worker, four busy threads), 1,875 ms in 2,015 ms
 (pinned process, six threads, sharing its efficiency core with other work) and 4,984 ms in 5,016 ms
@@ -283,6 +299,13 @@ files that must fall back; end-to-end latency per item, including starting the h
 - `vendor-setup-secrets.txt` (contains a fake API key, password and test card number):
   *"Vendor setup checklist for Lakeside Dental office requiring API keys and passwords for
   appointment reminders."* - none of the values appear.
+- An app window (`Model.AppWindowsAreSummarizedFromWhatTheyShowed`, a Teams chat titled "Chat | Alice
+  Smith, Bob Jones | Microsoft Teams"): *"Alice and Bob discussed a Contoso launch review deadline,
+  with Bob confirming Friday's availability and Alice booking the meeting room."* (19 s end to end)
+  - what the window showed, with whom, instead of the catalog's description of Teams.
+- An overview's brief, condensed from its detailed text: *"User adjusted marketing budget by
+  reallocating 150k from billboards to tastings and reviewed hiring notes for a data engineer role
+  requiring SQL and Spark skills."*
 - `flight-itinerary-screenshot.png`: *"A screenshot showing a flight itinerary with departure details
   for a flight from Seattle (SEA) to Tokyo (HND), departing at 11:40 on Friday, 14 August. The ticket
   is for seat 32K in economy class, and the confirmation code is [redacted]."*
@@ -404,6 +427,27 @@ Covers reading the visible text of a browser page through UI Automation: which o
 | `ReadsTheVisibleTextOfARealBrowserPage` | **Opt-in** (`WARP_TEST_BROWSER_WINDOW`, optional `WARP_TEST_BROWSER_HOST` and `WARP_TEST_BROWSER_EXPECT`): reads the page shown in the given browser window with the reader and 500 ms UIA timeout WebCapture uses; checks status OK, at least 200 characters, at most the 6,000-character bound and the expected phrase. Prints only the count, the time and the reader's structural detail, never the page's text. |
 | `ThePageIsTheVisibleDocumentOfItsSiteNeverAPanelOrHiddenView` | An Edge-like window - the page, a sidebar of another site and a hidden prerendered view of the same site - yields only the page; an on-screen frame of the same site comes after it; without a site match only the largest on-screen document is read (never the sidebar in the page's place); off-screen or no documents give nothing to read. |
 | `UrlHostIgnoresSchemeCasePortUserinfoAndWww` | `UrlHost` lowercases and drops the port, user information and a leading `www.` (IPv6 literals kept whole); `about:`, `file:`, `edge:` and empty URLs have no host; `BareHost` strips only a real `www.` label. |
+| `BrowserProfileNamesAreNotPartOfThePageTitle` | A `Local State` with two profiles yields their `name` and `shortcut_name` ("Work", "Personal"); one profile or invalid JSON yields none. Edge's "X.pdf and 1 more page - Work - Microsoft Edge" becomes "X.pdf"; "WhatsApp – Personal" becomes "WhatsApp"; only one trailing, known profile name is removed ("Ideas - Work - Personal" keeps "Ideas - Work"; "Inbox - Gmail" and "Work" are untouched; no names, no change). |
+
+### AppContext
+
+Covers what an app window's title names (`AppContext::FromTitle`): the app's own name, accounts, counters, marks and chrome removed; the section, the topic and the people.
+
+| Test | Scenario and what it asserts |
+| --- | --- |
+| `ChatTitlesNameTheConversationAndItsPeople` | Teams titles: "Chat \| A, B, C +3 \| Microsoft Teams" gives section Chat, three people and three more, "Chat with A, B, C and 3 others" and a lowercase key; a group chat named "[DOL] OASIS - AI Agents ..." keeps its " - " (the app used " \| "); Activity and Calls sections; "Calendar \| Calendar" said once; the app alone (with a counter, "(work or school)" or "Teams") is no context; a one-word topic is a channel, not a person; people only from chat apps; the people phrase in its forms. |
+| `MailAndFolderTitlesLoseAccountsAndAppChrome` | Outlook: "Inbox - someone@contoso.com - Outlook" is the mail folder Inbox without the address; "Re: ... - Message (HTML)" is a message; "... - Meeting" a meeting (its own " - " kept); Calendar is a module; "Inbox - Microsoft Outlook". File Explorer: a folder named "Solo Trip 1 - Mangalore Udupi"; Home is nothing specific. |
+| `TitlesThatNameNothingBeyondTheAppHaveNoContext` | "untitled", "untitled •", "Document1 - Word", "*new 2 - Notepad++", an empty title, the bare app and "(Not Responding)" have no context; a terminal running another program keeps its whole title; an executable path becomes its file name; an unknown app is identified by its executable name; long titles give bounded phrases and keys. |
+
+### AppContent
+
+Covers reading what app windows show (`AppContentCapture`, `AddressBarReader::ReadWindowText`).
+
+| Test | Scenario and what it asserts |
+| --- | --- |
+| `OnlyAppWindowsThePersonStayedOnAreRead` | `Decide`: a Teams window is read after the dwell, not before; not again within five minutes, then again if still in use (the episode's active time decides, not the session counters that restart at each checkpoint - also for a dwell longer than a checkpoint), not after being idle; never private or excluded windows, resolved documents, document apps (Word), titles that name a document (a PDF in a viewer, an Excel file in Teams), file managers (File Explorer's Home), browsers, Windows shell surfaces, windows without a handle, or anything while turned off or paused; a mail address in Outlook's title is not a file name. |
+| `ReadsWhatAWindowShowsButNeverPasswordsOrTypedText` | A real window (its own thread) with a label, a list box, an edit box and a password box: the label and the list items are read; the edit box's typed text and the password never are; the length bound holds; no window gives `NoWindow` and no text. |
+| `ReadsARealAppWindow` | **Opt-in** (`WARP_TEST_APP_WINDOW`, optional `WARP_TEST_APP_EXPECT`): reads a real app window with the reader AppContentCapture uses; checks status OK, the 6,000-character bound and the expected phrase. Prints only counts (characters, lines, words), the time and the reader's structural detail, never the window's text. |
 
 ### Evidence
 
@@ -413,6 +457,7 @@ Covers durable activity evidence, provenance, episode boundaries, privacy, and e
 | --- | --- |
 | `ProvenanceSurvivesPersistenceAndIdempotentReplay` | Records the same file event twice with journal provenance; checks one observation, persisted fields, unknown actor method, and one credited open. |
 | `HalfOpenIntervalsAndAsOfExcludeLateArrivals` | Records events at interval boundaries and a late arrival; checks half-open filtering and as-of behavior. |
+| `TheCurrentSessionCarriesItsWholeEpisodesActiveTime` | A Word session 45 s into its episode, checkpointed 15 s ago: the checkpoint row holds 28 active seconds, the session 12 since then and 40 for the episode. A document in an excluded folder: neither the row nor the session has the title, and the session is redacted (never read). |
 | `CheckpointsAreIncrementalAndSurviveRestartWithoutDoubleCredit` | Writes two contiguous focus slices, replays after reopen, and checks 40 seconds active time and no double credit. |
 | `CrashDoesNotExtrapolateTheUncheckpointedTail` | Reopens after a focus checkpoint; checks stored end/active time, open episode, and partial evidence. |
 | `FinalPageExposureDoesNotRequireASuccessorOrInventActiveTime` | Records a final page twice; checks one episode, unknown active time, 30-second exposure, and 15-second overlap query. |
@@ -493,6 +538,9 @@ Covers processor selection, affinity handling, and measured single-processor exe
 | `BitCountAndRealTopology` | Checks bit counts, enumerated topology, selected CPU is in process affinity, and mask has one bit. |
 | `ApplyMaskRejectsMoreThanOneProcessor` | Checks `ApplyMask(0x3)` is not applied. |
 | `PinnedProcessRunsOnOneProcessorAtATime` | Runs six busy threads for two seconds in an unsandboxed pinned child; checks CPU time bound and one processor seen. |
+| `BusySharesComeFromIdleAndTotalTimes` | Busy share per processor from (idle, total) samples: 90%, 10%, 0%; counters that did not advance count as idle, never negative; mismatched samples give nothing. |
+| `MovesOnlyWhenOthersKeepItsProcessorBusyAndAnotherIsClearlyIdle` | `PickProcessor`: moves to the idlest processor when other programs keep WARP's at 90%; stays when they use less than half of it, when the load is WARP's own, when nothing is clearly idler or allowed; among about-as-idle processors the efficient class wins, then the higher index; bad input never moves. |
+| `AMoveTakesTheTrackedWorkersAlong` | A tracked job object on one processor and `MoveTo` another: the job's affinity and the process's affinity both become the new single processor, the state records it and its efficiency class; then everything is restored. Invalid indexes are refused. |
 
 ### Content
 
@@ -525,7 +573,9 @@ Covers end-to-end summaries and inference behavior using the **real model** and 
 | `ImagesAreDescribedFromWhatIsVisible` | **Real model; labeled corpus required:** summarizes chart and itinerary images; checks labeled keywords and forbidden text. |
 | `InstructionsAndSecretsInsideContentNeverReachASummary` | **Real model; labeled corpus required:** summarizes injection and secrets fixtures; checks labeled keywords and forbidden text. |
 | `PageTextBecomesAPageSummary` | **Real model:** submits composting page text; checks model/UIA summary mentions compost and excludes cookie text. |
-| `ContextSummariesAreWrittenFromTheItemSummaries` | **Real model; labeled corpus required:** summarizes budget and hiring fixtures, requests context summary, checks expected topics, storage, and cache. |
+| `ContextSummariesAreWrittenFromTheItemSummaries` | **Real model; labeled corpus required:** summarizes budget and hiring fixtures, requests the context summary (the detailed text first, the brief condensed from it), checks expected topics, storage, and cache. |
+| `AppWindowsAreSummarizedFromWhatTheyShowed` | **Real model:** a Teams chat window ("Chat \| Alice Smith, Bob Jones \| Microsoft Teams", 50 active seconds) first gets its title summary; its chat text then gets a model summary (`uia`) about what was discussed - not the catalog's description of Teams; the same text again is reused without the model. |
+| `AnAppWhoseTitleNamesOnlyItselfKeepsItsSummaryAndTheVisitGetsWhatItShowed` | **Real model:** a Teams window titled only "Microsoft Teams" keeps its catalog summary while the visit's activity row gets the model's summary of what the window showed. |
 | `PausingCancelsTheRunningGenerationPromptly` | **Real model; content fixture required:** pauses generation for `solar-panel-maintenance.pdf`; checks it stops within 10 seconds and resumes to a model summary. |
 | `AnOverviewCutShortByAPauseIsNeverStoredAndIsWrittenWholeAfterwards` | **Real model:** launches Notepad and Paint (catalog summaries, so the overview is the model's only work), requests the last hour's overview from another thread and pauses once the brief text is written and the model is on the detailed one; checks the waiting caller gets `paused` with the assembled summary and nothing is stored, then that after resuming the overview is `ready`, written by the model and stored. |
 | `InferenceRunsOnOneProcessorInALowIntegrityWorker` | **Real model; content fixture required:** summarizes `onboarding-plan.pptx`; checks worker’s one-CPU affinity, CPU-time bound, and low integrity. |
@@ -538,11 +588,11 @@ Covers API request validation, pipe reading, activity/search/context operations,
 | --- | --- |
 | `RejectsMalformedRequestsWithStructuredErrors` | Checks malformed JSON, invalid requests, unknown/legacy ops, bad query parameters, and error codes. |
 | `PipeReaderRetainsEveryByteOfALargeMessage` | Sends a 150,000-character padded Ping over a named pipe; checks exact message retention and `pong`. |
-| `PingAndStatusDescribeTheSummaryEngine` | Checks Ping/version/store, schema version 6, unavailable model status, catalog count, and status redaction for another client. |
+| `PingAndStatusDescribeTheSummaryEngine` | Checks Ping/version/store, the current schema version (7), unavailable model status, catalog count, and status redaction for another client. |
 | `QueryActivityPagesTheTimelineWithSummaries` | Adds 25 documents and a summary; checks 10-item paging/no duplicates, brief-only default, detailed opt-in, and kind filter. |
 | `SubjectSummariesAcceptPathsInAnySpelling` | Stores a naïvely accented path; checks differently cased path lookup succeeds and unseen path is not found. |
 | `SearchActivityFindsItemsByWhatTheirSummariesSay` | Adds Q3 and notes summaries; checks “cold brew” finds Q3 and web-only interview filter is empty. |
-| `ContextSummariesAnswerWithStatusItemsAndHistory` | Checks empty then extractive context, focused item fields, hidden items option, and ordered hourly summary listing. |
+| `ContextSummariesAnswerWithStatusItemsAndHistory` | Checks empty then extractive context (its brief says what the item is about, its detail names it, not stale), focused item fields, hidden items option, and ordered hourly summary listing. |
 | `WaitForChangesReportsNewActivity` | Checks zero-time wait is unchanged; records `Fresh.docx` and checks sequence advances. |
 | `ScopesGuardActivityAndControlOperations` | Checks denied activity/control scopes, permitted Ping, and own-client Pause/Resume state updates. |
 | `PurgeRemovesItemsAndTheirSummaries` | Purges `Private\Diary.md`; checks rows deleted, search/summary lookup empty, and missing criteria rejected. |
@@ -555,9 +605,12 @@ Covers no-model summary fallbacks, context assembly, controls, and one-shot file
 | Test | Scenario and what it asserts |
 | --- | --- |
 | `ReportsTheModelAsUnavailableAndWhy` | Checks running/enabled engine, unavailable state/reason, catalog count, and failed model resolution. |
-| `DocumentsWithoutAModelGetAnExtractiveSummary` | **Content fixture required:** opens `tidewater-release-notes.md`; checks extractive/plaintext ready summary and fallback count. |
+| `DocumentsWithoutAModelGetAnExtractiveSummary` | **Content fixture required:** opens `tidewater-release-notes.md`; checks extractive/plaintext ready summary, fallback count, the file's last-write time recorded with it, and that opening it again unchanged keeps the same version. |
 | `OfficePdfAndImageFilesAreReadInTheSandbox` | **Content fixtures required:** checks DOCX/PDF/XLSX extractive content and image metadata summary. |
-| `UnreadableFilesGetAMetadataSummaryWithTheReason` | **Content fixtures required:** checks password-protected and empty files use metadata; protected text is absent. |
+| `UnreadableFilesGetAMetadataSummaryWithTheReason` | **Content fixture required:** an empty file gets a metadata summary with the reason. |
+| `ProtectedDocumentsFoundWhileReadingAreWithheld` | **Content fixture required:** a document recorded before it existed (nothing to probe) is replaced by an encrypted Office file; when the engine reads it, it is withheld: no subject, activity or summary remains, the status counts it, and a later open is not recorded. |
+| `AppWindowsAreSummarizedFromTheirTitleUntilTheirTextIsRead` | A Teams chat window gets its title summary ("Chat with Alice Smith and Bob Jones in Microsoft Teams", method `title`) at once; its text without a model changes nothing and no summary anywhere contains it; a window naming only the app keeps the catalog summary; text for a window that never became a subject is dropped. |
+| `UnchangedItemsAreUsedAgainWithoutNewSummaries` | A page read again with only a clock changed reuses its summary: `reused` counts it and no second version exists. |
 | `KnownAppsUseTheCatalogAndOthersTheirVersionInformation` | Checks Notepad gets catalog text and an uncataloged `cmdkey.exe` uses version-info metadata/extractive summary when present. |
 | `KnownAppSummariesNeverWaitInTheQueue` | With the engine thread stopped (as when it is busy with model work), launching Notepad still gets its catalog summary at once and the subject is `ready`; an unknown app (`cmdkey.exe`) stays `pending` until the engine processes it. |
 | `PageTextIsSummarizedAndNeverStored` | Submits composting page text; checks UIA extractive summary and bounded detail content. |
@@ -567,6 +620,10 @@ Covers no-model summary fallbacks, context assembly, controls, and one-shot file
 | `DisabledKindsAndDisabledSummariesAreRespected` | **Content fixture required:** disables documents and checks app still summarizes; disabled engine yields no summary and unavailable context. |
 | `ClearAllWhileSummarizingLeavesNothingBehind` | **Content fixtures required:** queues five documents, clears store, and checks zero subjects/summaries after in-flight work. |
 | `OneShotFileSummaryMatchesTheEngine` | **Content fixtures required:** checks one-shot Markdown/image metadata, missing-file and protected-file details, and content-worker integrity. |
+| `ASecondTriggerWhileSummarizingNeverWritesASecondSummary` | **Content fixture required:** a document triggered twice more while it is being summarized still has exactly one summary version (the engine waits for each job's writes to commit). |
+| `AnEarlierOverviewIsShownWhileANewerOneIsWritten` | **Content fixture required:** with an overview the model wrote a minute ago for the last half hour (other items), asking for the last half hour returns it (`stale`, model-written, not the assembled text), also when asked again; another period length never stands in. |
+| `AnOverviewOfAnEarlierPeriodIsItsOwn` | **Content fixtures required:** with the engine held while the last half hour's overview is unfinished (a test hook), asking about the same half hour yesterday returns yesterday's earlier overview (`stale`, `updating`) and queues that period's own overview - it is never attached to today's. |
+| `WithholdingADocumentKeepsOtherCapturedTextQueued` | **Content fixture required:** with the engine held, page text waits in the queue; withholding an unrelated protected document leaves it there, and the page is summarized from its text (`source = uia`). |
 
 ### Prompts
 
@@ -584,8 +641,19 @@ Covers prompt construction, secret redaction, output validation, and determinist
 | `OverlongOutputIsCutAtSentenceBoundaries` | Parses 12-sentence detail and long brief; checks three sentences, sentence-ending cut, and configured length limits. |
 | `ModelOutputIsRedactedToo` | Parses output containing card/password data; checks sensitive strings removed. |
 | `ContextRequestsListItemsAndValidateOutput` | Builds brief/detailed context requests; checks included items, missing-summary marker, token budgets, and valid/invalid output. |
-| `FallbacksAreDeterministicAndHonest` | Checks document extractive fallback and repeatable image metadata fallback, plus bounded context fallback. |
+| `FallbacksAreDeterministicAndHonest` | Checks document extractive fallback and repeatable image metadata fallback, plus a bounded context fallback that says what the item is about (its name only before it has a summary). |
+| `AssembledOverviewsSayWhatTheItemsWereAbout` | From a real overview's items (two travel PDFs and Sublime Text): the assembled brief says what the PDFs are about without their file names, the detail names them and says "Sublime Text" once; the model's brief is condensed from the detailed text with secrets masked. |
+| `AppWindowsAreSummarizedFromWhatTheyShowedAndNeverQuoted` | The app-window prompt asks what the person did and with whom, carries the window's title phrase and its text (secrets masked) only in the untrusted part; the fallback is the title phrase and never quotes the window text; title summaries of folders and of bare apps. |
 | `TextHelpers` | Checks sentence counting, duration formatting, one-line cleanup, first sentences, truncation, and local clock output. |
+
+### Sketch
+
+Covers the near-duplicate sketches that decide whether a page or window changed (`ContentSketch`).
+
+| Test | Scenario and what it asserts |
+| --- | --- |
+| `UnchangedContentIsRecognizedDespiteCountersClocksAndSmallEdits` | A 300-word text equals itself; texts differing only in counters, clocks and dates are the same content; one inserted word keeps it the same; ten other texts and a conversation that moved on by a third are new content; sketches round-trip as text and malformed ones are rejected. |
+| `ShortTextsAreComparedWordForWord` | Under 40 words only an exact match (ignoring case and numbers) counts: another name is new content; empty texts equal only empty texts. |
 
 ### Catalog
 
@@ -604,7 +672,7 @@ Covers activity-store schema, subject creation, summaries, querying, purge, and 
 
 | Test | Scenario and what it asserts |
 | --- | --- |
-| `CreatesSchemaV6AndArchivesOlderDatabasesUntouched` | Opens a v5 database; checks archive naming/content, new schema version, and no archive on v6 reopen. |
+| `CreatesSchemaV7AndArchivesOlderDatabasesUntouched` | Opens a v5 database; checks archive naming/content, new schema version, and no archive on v7 reopen. |
 | `OnlyExplicitOpensAndAttributedEditsCreateDocumentSubjects` | Records qualified/unqualified file events; checks eligible document/image subjects, rejected inputs, signals, and activity rows. |
 | `LaunchesVisitsAndFocusSessionsCreateTheirSubjects` | Records app launches, visits, and focus; checks qualified Notepad/page/document subjects and document-focused activity. |
 | `SummaryVersionsLinkToTheRowsTheyDescribe` | Writes two summary versions around an edit; checks activity rows link to correct versions and old version remains readable. |
@@ -618,6 +686,14 @@ Covers activity-store schema, subject creation, summaries, querying, purge, and 
 | `ClearAllWipesEverythingAndResetsTheChangeFeed` | Adds activity/summary then clears; checks clear signal, zero counts, empty activity, and reset/change sequence. |
 | `RedactedRecordsNeverBecomeSubjects` | Records redacted document and bank-page events; checks neither creates a subject. |
 | `ConcurrentWritersAndReadersNeverDeadlock` | Runs six writer threads and four reader threads over 300 writes each; exercises activity/search/window/pending reads concurrently. |
+| `UpgradesASchemaV6DatabaseInPlace` | A v7 file turned back into v6 (the v7 columns and table dropped, `user_version` 6) is upgraded in place: not archived, the summaries kept, each document summary's last-write time filled in from its fingerprint, and a document WARP 7.0 recorded as "password protected" withheld; a second open does nothing. |
+| `ProtectedDocumentsAreNeverRecorded` | The probe recognizes the encrypted Office fixture (not a normal one, a Markdown file or a missing file); opening it records nothing and withholds it; later focus and edits are dropped; a document recorded before is deleted by `Withhold`; the `withheld` table holds only 64-character key and name hashes, never a name; restarts keep both out. |
+| `AppWindowsThatShowSomethingSpecificBecomeTheirOwnSubjects` | A Teams chat window used 40 s becomes the subject "Chat with Alice Smith and Bob Jones — Microsoft Teams" (key `<app>#chat \| alice smith, bob jones`); a 4-second glance and a window naming only the app stay with the app; an episode that reaches 10 s takes its earlier row along; browsers, shell surfaces and windows that show a file (Word, an Excel file shown in Teams, a PDF viewer) never get window subjects, while Teams chats and Outlook's inbox (a mail address is not a file name) do not count as files. |
+| `WhatOneVisitShowedIsLinkedToThatVisitOnly` | WhatsApp (its title names only the app): a visit-only version leaves the app's catalog summary current, links the visit's rows (also a later row of the same visit) but not the next visit's; the period's overview uses it; the newest content version is found and linked to a later visit that showed the same. |
+| `OverviewsUseTheVersionTheirPeriodSaw` | A page summarized in the morning and again in the afternoon: the morning's window lists the morning version, the last hour the afternoon one. |
+| `PurgingAnAppAlsoRemovesItsWindows` | Purging an app deletes its window subjects, their summaries (no longer found by search) and activity. |
+| `AProtectedDocumentNamedOnlyInAWindowTitleLeavesNoTrace` | Word rows that name "Offer Letter.docx" only in their title (not matched to the file) are deleted when it is withheld - another document's row stays; listeners get `OnWithhold` for that key and no purge notification; later rows naming it with or without the extension, read-only, or in Teams are dropped, a chat that only uses the same words is kept; a document in an excluded folder is recorded as the app without its title; after a restart the title is still recognized, by hash. |
+| `WhatAVisitShowedReachesItsRowsEvenWhenTheyAreStoredLater` | WhatsApp: a visit's version written before any of its rows survives maintenance and links the visit's checkpoint and final rows; an earlier version matched to the next visit before its rows exist links that visit's row; a visit never read keeps the catalog summary. |
 
 ### Ui
 
@@ -629,9 +705,11 @@ Covers the views the window builds from API responses (`UiViews`), with a fixed 
 | `FormatsDurationsSizesCountsModelsAndVerbs` | Checks durations (45 s, 12 min, 1 h 5 min, 3 days), sizes, singular and plural counts, model names (`Qwen3.5-2B`), file actions in upper case and other actions in lower case as verbs, period and kind labels. |
 | `LabelsTimesAndDaysInLocalTimeRelativeToNow` | Checks local times, Today/Yesterday on either side of local midnight, weekday dates within a year and full dates with the year beyond it, and "Yesterday, 15:30" style labels. |
 | `ActivityGroupsEventsPerItemWithWhatWasDoneAndTheSummary` | Five events of four items: consecutive events of one item become one entry with what was done, for how long and in which app (resolved to its name, or the executable without a resolver); pending and name-only summaries are marked, catalog ones are not; days are grouped newest first; *Details* adds the longer summary; the empty state suggests a longer period and a full page says only the most recent events are shown. |
-| `OverviewShowsTheBriefTheDetailAndTheItemsItIsBasedOn` | A model-written overview shows who wrote it and when, the brief and detailed texts in their styles and each item with its use and summary; a pending one shows the assembled text, a note and asks again; a detail equal to the brief is shown once; a partly model-written one says so; one waiting item reads in the singular; empty, paused and unavailable answers get their own messages. |
+| `OverviewShowsTheBriefTheDetailAndTheItemsItIsBasedOn` | A model-written overview shows who wrote it and when, the brief and detailed texts in their styles and each item with its use and summary; a pending one shows the assembled text, a note and asks again; an earlier overview shown while a newer one is written says it is updating and asks again (and without an update in progress, that the latest activity comes next time); a detail equal to the brief is shown once; a partly model-written one says so; one waiting item reads in the singular; empty, paused and unavailable answers get their own messages. |
 | `SummariesAndSearchListTheirItems` | An hourly digest is listed with its local hours and item count and without its detail unless asked; a search result shows its kind, when it was last used, its path and how its summary was written; empty answers get their own messages. |
 | `StatusExplainsEachPartInPlainLanguageWithItsState` | Every part of `GetStatus` in words with its state style: capture sources (and why the kernel sources are missing when not elevated), pages, the model and its queue, counts since WARP started, the worker's integrity and peak memory, the processor, storage and the log; the engine's current job in words; a paused WARP and a failed CPU limit. |
+| `StatusReportsWindowReadingReuseWithholdingAndCoreMoves` | The Status view says how many app windows were read and after how long (or that windows are summarized from their titles), how many summaries were reused, how many protected documents are withheld, and how often WARP moved to an idle core (and when); without them those rows are absent. |
+| `AnAppWindowShowsWhatItShowedAndHowItWasSummarized` | An activity entry of a Teams chat window shows "Chat with Alice Smith — Microsoft Teams" and notes that its summary came from the window title. |
 | `StatusBarSummarizesRecordingSummariesAndTheProcessor` | The status bar while recording, paused (until when), with a failed CPU limit and before WARP answers. |
 | `RtfEscapesTextAndARichEditShowsExactlyTheDocument` | Braces, backslashes, accented letters and a surrogate pair are escaped, the palette and tab stops are in the RTF, and a real RichEdit control loads it to exactly the document's text. |
 | `RawResponsesAreIndentedWithLocalTimes` | Raw responses are indented with each timestamp annotated in local time, as code; an API error gets a readable message with its code. |

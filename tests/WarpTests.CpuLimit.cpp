@@ -1,5 +1,6 @@
-// CpuLimit: which logical processor WARP pins itself to, and that the pin really holds a busy
-// process to one processor at a time.
+// CpuLimit: which logical processor WARP pins itself to, that the pin really holds a busy process to one
+// processor at a time, and how the balancer moves WARP (and its workers, together) off a processor other
+// programs keep busy.
 #include "WarpTests.h"
 #include "CpuLimit.h"
 #include "Json.h"
@@ -136,4 +137,76 @@ TEST(CpuLimit, PinnedProcessRunsOnOneProcessorAtATime)
     // cores also carry background work), so only a floor that proves the threads ran is asserted.
     CHECK(cpu >= 100);
     CHECK_EQ(pr.value.get("processors_seen").asInt64(0), (int64_t)1);
+}
+
+TEST(CpuLimit, BusySharesComeFromIdleAndTotalTimes)
+{
+    const std::vector<std::pair<uint64_t, uint64_t>> before = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 500, 1000 } };
+    const std::vector<std::pair<uint64_t, uint64_t>> after = { { 100, 1000 }, { 900, 1000 }, { 1000, 1000 }, { 400, 1000 } };
+    const std::vector<double> busy = CpuLimit::BusyShares(before, after);
+    REQUIRE(busy.size() == 4);
+    CHECK_NEAR(busy[0], 0.9, 1e-9);
+    CHECK_NEAR(busy[1], 0.1, 1e-9);
+    CHECK_NEAR(busy[2], 0.0, 1e-9);
+    CHECK_NEAR(busy[3], 0.0, 1e-9);                 // counters that did not advance (a parked processor): idle, never negative
+    CHECK(CpuLimit::BusyShares(before, {}).empty());
+}
+
+TEST(CpuLimit, MovesOnlyWhenOthersKeepItsProcessorBusyAndAnotherIsClearlyIdle)
+{
+    const DWORD_PTR all = 0xF;
+    // Other programs keep processor 0 busy (90%) while 2 idles: move there.
+    CHECK_EQ(CpuLimit::PickProcessor({ 0.95, 0.10, 0.05, 0.60 }, all, 0, 0.05), 2);
+    // Others use less than half of it: stay.
+    CHECK_EQ(CpuLimit::PickProcessor({ 0.40, 0.10, 0.05, 0.60 }, all, 0, 0.05), 0);
+    // The load is WARP's own work: moving would not help.
+    CHECK_EQ(CpuLimit::PickProcessor({ 0.95, 0.10, 0.05, 0.60 }, all, 0, 0.60), 0);
+    // Nothing clearly idler: stay.
+    CHECK_EQ(CpuLimit::PickProcessor({ 0.95, 0.40, 0.35, 0.60 }, all, 0, 0.05), 0);
+    // Only processors WARP may use: 3 is the only other one and it is busy.
+    CHECK_EQ(CpuLimit::PickProcessor({ 0.95, 0.10, 0.05, 0.60 }, 0x9, 0, 0.05), 0);
+    // About as idle: the efficient class first, then the higher index.
+    CHECK_EQ(CpuLimit::PickProcessor({ 0.90, 0.05, 0.06, 0.07 }, all, 0, 0.0, { 2, 1, 2, 2 }, 1), 1);
+    CHECK_EQ(CpuLimit::PickProcessor({ 0.90, 0.05, 0.06, 0.07 }, all, 0, 0.0), 3);
+    // Bad input never moves.
+    CHECK_EQ(CpuLimit::PickProcessor({}, all, 0, 0.0), 0);
+    CHECK_EQ(CpuLimit::PickProcessor({ 0.9, 0.0 }, all, 5, 0.0), 5);
+}
+
+TEST(CpuLimit, AMoveTakesTheTrackedWorkersAlong)
+{
+    DWORD_PTR proc = 0, sys = 0;
+    REQUIRE(GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys));
+    int a = -1, b = -1;
+    for (int i = 0; i < (int)(sizeof(DWORD_PTR) * 8) && b < 0; ++i)
+        if (proc & ((DWORD_PTR)1 << i)) { if (a < 0) a = i; else b = i; }
+    if (b < 0) wt::Skip("needs two processors");
+    const CpuLimit::State saved = CpuLimit::Current();
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    REQUIRE(job != nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
+    li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_AFFINITY;
+    li.BasicLimitInformation.Affinity = (DWORD_PTR)1 << a;
+    REQUIRE(SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof(li)));
+    CpuLimit::TrackJob(job);
+    const bool moved = CpuLimit::MoveTo(b);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION now = {};
+    QueryInformationJobObject(job, JobObjectExtendedLimitInformation, &now, sizeof(now), nullptr);
+    DWORD_PTR live = 0, sys2 = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &live, &sys2);
+    const CpuLimit::State after = CpuLimit::Current();
+    // Put everything back before checking: the rest of the run uses every processor.
+    CpuLimit::UntrackJob(job);
+    CloseHandle(job);
+    SetProcessAffinityMask(GetCurrentProcess(), proc);
+    CpuLimit::Restore(saved);
+    CHECK(moved);
+    CHECK_EQ(now.BasicLimitInformation.Affinity, (DWORD_PTR)1 << b);   // the worker job moved first...
+    CHECK_EQ(live, (DWORD_PTR)1 << b);                                   // ...then this process: one processor for both
+    CHECK_EQ(after.index, b);
+    CHECK_EQ(after.mask, (DWORD_PTR)1 << b);
+    for (const CpuLimit::LogicalCpu& c : CpuLimit::Enumerate())
+        if (c.group == 0 && c.number == b) CHECK_EQ((int)after.efficiencyClass, (int)c.efficiencyClass);
+    CHECK(!CpuLimit::MoveTo(-1));
+    CHECK(!CpuLimit::MoveTo(64));
 }

@@ -169,7 +169,7 @@ TEST(Api, PingAndStatusDescribeTheSummaryEngine)
     CHECK_EQ(ping.get("version").asString(), std::string("7.0.0-test"));
     const WarpJson::Value st = f.Call("{\"op\":\"GetStatus\"}");
     CHECK(st.get("ok").asBool(false));
-    CHECK_EQ(st.get("store").get("schema_version").asInt64(0), (int64_t)6);
+    CHECK_EQ(st.get("store").get("schema_version").asInt64(0), (int64_t)kStoreSchemaVersion);
     const WarpJson::Value& s = st.get("summaries");
     REQUIRE(s.isObject());
     CHECK(s.get("enabled").asBool(false));
@@ -303,7 +303,9 @@ TEST(Api, ContextSummariesAnswerWithStatusItemsAndHistory)
     const WarpJson::Value& c = v.get("context");
     CHECK_EQ(c.get("status").asString(), std::string("ready"));
     CHECK_EQ(c.get("method").asString(), std::string("extractive"));
-    CHECK(c.get("brief").asString().find("Plan.md") != std::string::npos);
+    CHECK(c.get("brief").asString().find("Launch plan for the spring product release") != std::string::npos);   // what it is about
+    CHECK(c.get("detailed").asString().find("Plan.md") != std::string::npos);                                   // and its name
+    CHECK(!c.get("stale").asBool(true));
     REQUIRE(c.get("items").items().size() == 1);
     CHECK_EQ(c.get("items").items()[0].get("summary_status").asString(), std::string("ready"));
     CHECK_EQ(c.get("items").items()[0].get("active_secs").asInt64(0), (int64_t)900);

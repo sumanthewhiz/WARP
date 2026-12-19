@@ -189,6 +189,9 @@
     <ClInclude Include="SystemProcessClassifier.h" />
     <ClInclude Include="MainWindow.h" />
     <ClInclude Include="UiViews.h" />
+    <ClInclude Include="AppContentCapture.h" />
+    <ClInclude Include="AppContext.h" />
+    <ClInclude Include="ContentSketch.h" />
     <ClInclude Include="UrlCanonicalizer.h" />
     <ClInclude Include="UsnJournalReader.h" />
     <ClInclude Include="WARP!.h" />
@@ -234,6 +237,9 @@
     <ClCompile Include="SystemProcessClassifier.cpp" />
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="UiViews.cpp" />
+    <ClCompile Include="AppContentCapture.cpp" />
+    <ClCompile Include="AppContext.cpp" />
+    <ClCompile Include="ContentSketch.cpp" />
     <ClCompile Include="UrlCanonicalizer.cpp" />
     <ClCompile Include="UsnJournalReader.cpp" />
     <ClCompile Include="WARP!.cpp" />

@@ -2,6 +2,7 @@
 // AppCatalog (the shipped app summaries: content rules, lookups, resilience).
 #include "WarpTests.h"
 #include "AppCatalog.h"
+#include "ContentSketch.h"
 #include "Json.h"
 #include "SummaryPrompts.h"
 
@@ -240,8 +241,144 @@ TEST(Prompts, FallbacksAreDeterministicAndHonest)
     a.activeSecs = 1500;
     ctx.items = { a };
     const std::string fb = SummaryPrompts::FallbackContext(ctx, false);
-    CHECK(Has(fb, "Budget.xlsx"));
+    CHECK(Has(fb, "Marketing budget for the cold brew launch"));          // what the item is about, not only its name
     CHECK(WarpJson::Utf8ToWide(fb).size() <= SummaryPrompts::kContextBriefMaxChars);
+    // Before any item has a summary, the names say what was used.
+    ctx.items[0].brief.clear();
+    CHECK(Has(SummaryPrompts::FallbackContext(ctx, false), "Budget.xlsx"));
+}
+
+TEST(Prompts, AssembledOverviewsSayWhatTheItemsWereAbout)
+{
+    // From a real overview: the brief listed only file names although each item's summary said what it was about,
+    // and the detail repeated "Sublime Text: Sublime Text:".
+    SummaryPrompts::ContextInput ctx;
+    ctx.startMs = 1797000000000;
+    ctx.endMs = ctx.startMs + 3600000;
+    SummaryPrompts::ContextItem trip;
+    trip.kind = SummaryPrompts::Kind::Document;
+    trip.name = "Meghalaya_Solo_Travel_Guide_26-31_Jan_2027.pdf";
+    trip.brief = "Solo travel itinerary for Meghalaya from Jan 26-31, 2027, featuring a Nongriat trek and flight to Hyderabad.";
+    trip.detailed = "Solo travel itinerary for Meghalaya from Jan 26-31, 2027. It plans a Nongriat trek and a flight to Hyderabad.";
+    trip.activeSecs = 900;
+    SummaryPrompts::ContextItem udupi;
+    udupi.kind = SummaryPrompts::Kind::Document;
+    udupi.name = "Suman_Mangaluru_Udupi_Trip.pdf";
+    udupi.brief = "Solo travel guide for a 5-day trip to Mangaluru and Udupi in January 2027.";
+    udupi.activeSecs = 300;
+    SummaryPrompts::ContextItem editor;
+    editor.kind = SummaryPrompts::Kind::App;
+    editor.name = "Sublime Text";
+    editor.brief = "Sublime Text: text and code editor with multiple selections and a command palette.";
+    editor.detailed = editor.brief;
+    ctx.items = { trip, udupi, editor };
+    const std::string brief = SummaryPrompts::FallbackContext(ctx, false);
+    CHECK(Has(brief, "Solo travel itinerary for Meghalaya"));
+    CHECK(Has(brief, "Mangaluru and Udupi"));
+    CHECK(!Has(brief, ".pdf"));
+    const std::string detailed = SummaryPrompts::FallbackContext(ctx, true);
+    CHECK(Has(detailed, "Meghalaya_Solo_Travel_Guide_26-31_Jan_2027.pdf"));
+    CHECK(Has(detailed, "Solo travel itinerary for Meghalaya"));
+    CHECK(!Has(detailed, "Sublime Text: Sublime Text:"));                // the name once
+    CHECK(WarpJson::Utf8ToWide(detailed).size() <= SummaryPrompts::kContextDetailedMaxChars);
+    // A model-written overview: the brief is condensed from the detailed text just written, not from names.
+    const SummaryPrompts::ModelRequest r = SummaryPrompts::BuildContextBriefFromDetail(
+        ctx, "The person planned two solo trips in January 2027, to Meghalaya and to Mangaluru and Udupi. password: Hunter22!x");
+    CHECK(Has(r.doc, "planned two solo trips"));
+    CHECK(!Has(r.doc, "Hunter22!x"));                                      // secrets are masked in every model input
+    CHECK(Has(r.head, "condense"));
+    CHECK(Has(r.grammar, "summary"));
+    CHECK(r.maxTokens > 0 && r.maxTokens <= 200);
+}
+
+TEST(Prompts, AppWindowsAreSummarizedFromWhatTheyShowedAndNeverQuoted)
+{
+    SummaryPrompts::ItemInput in;
+    in.kind = SummaryPrompts::Kind::App;
+    in.appWindow = true;
+    in.name = "Microsoft Teams";
+    in.appAbout = "Team chat, meetings and calling for Microsoft 365.";
+    in.window = "Chat with Alice Smith and Bob Jones";
+    in.content = "Alice Smith: can we move the launch review to Friday? Bob Jones: yes, I will bring the budget sheet. password: Hunter22!x";
+    const SummaryPrompts::ModelRequest r = SummaryPrompts::BuildItemRequest(in);
+    CHECK(Has(r.head, "with whom"));                                       // what the person did, not what the app is
+    CHECK(Has(r.head, "do not describe what the application is"));
+    CHECK(Has(r.doc, "Window title: Chat with Alice Smith and Bob Jones"));
+    CHECK(Has(r.doc, "launch review to Friday"));
+    CHECK(!Has(r.doc, "Hunter22!x"));
+    CHECK(!Has(r.head, "Alice"));                                         // window text only in the untrusted part
+    bool extractive = true;
+    const SummaryPrompts::ItemSummary fb = SummaryPrompts::FallbackItem(in, extractive);
+    CHECK(!extractive);
+    CHECK_EQ(fb.brief, std::string("Chat with Alice Smith and Bob Jones in Microsoft Teams"));
+    CHECK(!Has(fb.detailed, "launch review"));                            // the window text is never quoted
+    CHECK(Has(SummaryPrompts::TitleItem("File Explorer", "Folder \xE2\x80\x9CSolo Trips\xE2\x80\x9D").brief, "in File Explorer"));
+    CHECK_EQ(SummaryPrompts::TitleItem("Calculator", "").brief, std::string("Used Calculator"));
+    CHECK_EQ(SummaryPrompts::TitleItem("Calculator", "").detailed, std::string("Used Calculator."));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Content sketches (reuse of page and window summaries)
+// ---------------------------------------------------------------------------------------------
+namespace
+{
+    std::wstring Article(int seed, int words)
+    {
+        static const wchar_t* const kWords[] = { L"river", L"budget", L"launch", L"garden", L"review", L"vendor", L"schedule",
+            L"design", L"travel", L"market", L"coffee", L"report", L"engine", L"summary", L"window", L"meeting", L"policy",
+            L"forest", L"harbor", L"signal", L"canvas", L"ticket", L"winter", L"orbit", L"pepper", L"silver", L"anchor",
+            L"meadow", L"lantern", L"copper", L"thunder", L"violet", L"pillow", L"marble", L"saddle", L"tunnel" };
+        const size_t n = sizeof(kWords) / sizeof(kWords[0]);
+        std::wstring s;
+        uint32_t x = 2463534242u + (uint32_t)seed * 2654435761u;
+        for (int i = 0; i < words; ++i)
+        {
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+            s += kWords[x % n];
+            s += (i % 12 == 11) ? L". " : L" ";
+        }
+        return s;
+    }
+}
+
+TEST(Sketch, UnchangedContentIsRecognizedDespiteCountersClocksAndSmallEdits)
+{
+    const std::wstring article = Article(1, 300);
+    const ContentSketch::Sketch a = ContentSketch::Compute(article);
+    CHECK_EQ(a.words, 300);
+    CHECK(ContentSketch::SameContent(a, ContentSketch::Compute(article)));
+    // Numbers change on every visit (counters, clocks, dates): they do not make the content new.
+    CHECK(ContentSketch::SameContent(ContentSketch::Compute(article + L" Updated 3 min ago, 121 comments, 2026-12-18."),
+                                     ContentSketch::Compute(article + L" Updated 47 min ago, 135 comments, 2026-12-19.")));
+    // A few changed words are the same content; another article is not.
+    std::wstring edited = article;
+    const size_t at = edited.find(L' ', edited.size() / 2);
+    edited.insert(at, L" revised");
+    CHECK(ContentSketch::SameContent(a, ContentSketch::Compute(edited)));
+    for (int seed = 2; seed < 12; ++seed)
+        CHECK(!ContentSketch::SameContent(a, ContentSketch::Compute(Article(seed, 300))));
+    // A conversation that moved on by a third is new content.
+    const std::wstring moved = article.substr(article.size() / 3) + Article(99, 100);
+    CHECK(!ContentSketch::SameContent(a, ContentSketch::Compute(moved)));
+    // Stored as text and read back exactly.
+    ContentSketch::Sketch parsed;
+    REQUIRE(ContentSketch::Parse(ContentSketch::Format(a), parsed));
+    CHECK_EQ(parsed.simhash, a.simhash);
+    CHECK_EQ(parsed.exact, a.exact);
+    CHECK_EQ(parsed.words, a.words);
+    CHECK(!ContentSketch::Parse("", parsed));
+    CHECK(!ContentSketch::Parse("s1:zz", parsed));
+    CHECK(!ContentSketch::Parse("s2:0000000000000000:0000000000000000:5", parsed));
+}
+
+TEST(Sketch, ShortTextsAreComparedWordForWord)
+{
+    const ContentSketch::Sketch a = ContentSketch::Compute(L"Inbox 12 unread messages from Alice");
+    CHECK(a.words < ContentSketch::kMinWords);
+    CHECK(ContentSketch::SameContent(a, ContentSketch::Compute(L"inbox, 15 unread messages from ALICE")));   // case, digits
+    CHECK(!ContentSketch::SameContent(a, ContentSketch::Compute(L"Inbox 12 unread messages from Bob")));
+    CHECK(!ContentSketch::SameContent(a, ContentSketch::Compute(L"")));
+    CHECK(ContentSketch::SameContent(ContentSketch::Compute(L""), ContentSketch::Compute(L"  ")));
 }
 
 TEST(Prompts, TextHelpers)

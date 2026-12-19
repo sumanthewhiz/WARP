@@ -229,6 +229,7 @@ struct AddressBarReader::Impl
 {
     ComPtr<IUIAutomation>             automation;
     ComPtr<IUIAutomationCacheRequest> cache;
+    ComPtr<IUIAutomationCacheRequest> textCache;   // window text walks: control type, name, offscreen, password
     ComPtr<IUIAutomationTreeWalker>   walker;
 
     struct Bar
@@ -475,6 +476,13 @@ bool AddressBarReader::Init(DWORD timeoutMs)
         Shutdown();
         return false;
     }
+    // Optional: without it ReadWindowText reads current properties (more cross-process calls).
+    if (SUCCEEDED(m->automation->CreateCacheRequest(m->textCache.ReleaseAndGetAddressOf())) && m->textCache)
+    {
+        for (PROPERTYID id : { UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
+                               UIA_IsTextPatternAvailablePropertyId })
+            if (FAILED(m->textCache->AddProperty(id))) { m->textCache.Reset(); break; }
+    }
     return true;
 }
 
@@ -484,6 +492,7 @@ void AddressBarReader::Shutdown()
         return;
     m->bars.clear();
     m->walker.Reset();
+    m->textCache.Reset();
     m->cache.Reset();
     m->automation.Reset();
 }
@@ -845,6 +854,339 @@ AddressBarReader::Status AddressBarReader::ReadPageText(HWND root, size_t maxCha
     }
     return timedOut ? Status::Timeout : Status::Failed;
 }
+namespace
+{
+    struct ElementProps
+    {
+        CONTROLTYPEID type = 0;
+        BOOL offscreen = FALSE, password = FALSE, textPattern = FALSE;
+        std::wstring name;
+    };
+
+    ElementProps ReadProps(IUIAutomationElement* el, bool cached)
+    {
+        ElementProps p;
+        BSTR name = nullptr;
+        if (cached)
+        {
+            el->get_CachedControlType(&p.type);
+            el->get_CachedIsOffscreen(&p.offscreen);
+            el->get_CachedIsPassword(&p.password);
+            VARIANT v;
+            VariantInit(&v);
+            if (SUCCEEDED(el->GetCachedPropertyValue(UIA_IsTextPatternAvailablePropertyId, &v)) && v.vt == VT_BOOL) p.textPattern = v.boolVal != VARIANT_FALSE;
+            VariantClear(&v);
+            if (SUCCEEDED(el->get_CachedName(&name)) && name) p.name.assign(name, SysStringLen(name));
+        }
+        else
+        {
+            el->get_CurrentControlType(&p.type);
+            el->get_CurrentIsOffscreen(&p.offscreen);
+            el->get_CurrentIsPassword(&p.password);
+            VARIANT v;
+            VariantInit(&v);
+            if (SUCCEEDED(el->GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId, &v)) && v.vt == VT_BOOL) p.textPattern = v.boolVal != VARIANT_FALSE;
+            VariantClear(&v);
+            if (SUCCEEDED(el->get_CurrentName(&name)) && name) p.name.assign(name, SysStringLen(name));
+        }
+        if (name) SysFreeString(name);
+        return p;
+    }
+
+    // App chrome and navigation: never what the window is about.
+    bool SkipsSubtree(CONTROLTYPEID t)
+    {
+        switch (t)
+        {
+        case UIA_MenuBarControlTypeId: case UIA_MenuControlTypeId: case UIA_MenuItemControlTypeId:
+        case UIA_ToolBarControlTypeId: case UIA_TitleBarControlTypeId: case UIA_ScrollBarControlTypeId:
+        case UIA_StatusBarControlTypeId: case UIA_TreeControlTypeId: case UIA_TabControlTypeId:
+        case UIA_EditControlTypeId: case UIA_ToolTipControlTypeId: case UIA_SplitButtonControlTypeId:
+        case UIA_ButtonControlTypeId: case UIA_CheckBoxControlTypeId: case UIA_RadioButtonControlTypeId:
+        case UIA_ComboBoxControlTypeId: case UIA_SliderControlTypeId: case UIA_SpinnerControlTypeId:
+        case UIA_ProgressBarControlTypeId: case UIA_ThumbControlTypeId:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    // The text a text surface shows on screen (a terminal's visible buffer, not its scrollback). Bounded.
+    std::wstring VisibleText(IUIAutomationElement* el, size_t maxChars, bool& timedOut)
+    {
+        std::wstring out;
+        ComPtr<IUIAutomationTextPattern> pattern;
+        HRESULT hr = el->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(pattern.GetAddressOf()));
+        timedOut = timedOut || IsTimeout(hr);
+        if (FAILED(hr) || !pattern) return out;
+        ComPtr<IUIAutomationTextRangeArray> ranges;
+        hr = pattern->GetVisibleRanges(ranges.GetAddressOf());
+        timedOut = timedOut || IsTimeout(hr);
+        int count = 0;
+        if (FAILED(hr) || !ranges || FAILED(ranges->get_Length(&count))) return out;
+        for (int i = 0; i < count && out.size() < maxChars; ++i)
+        {
+            ComPtr<IUIAutomationTextRange> range;
+            if (FAILED(ranges->GetElement(i, range.GetAddressOf())) || !range) continue;
+            BSTR b = nullptr;
+            hr = range->GetText(static_cast<int>(maxChars - out.size()), &b);
+            timedOut = timedOut || IsTimeout(hr);
+            if (SUCCEEDED(hr) && b)
+            {
+                if (!out.empty()) out.push_back(L'\n');
+                out.append(b, SysStringLen(b));
+                SysFreeString(b);
+            }
+        }
+        if (out.size() > maxChars) out.resize(maxChars);
+        return HasVisibleText(out) ? out : std::wstring();
+    }
+
+    // The last maxChars characters, from a line (or word) start: an app shows its navigation first and what is open
+    // after it (the conversation beside the chat list, the message beside the folder, a terminal's newest output).
+    std::wstring TailOf(const std::wstring& text, size_t maxChars)
+    {
+        if (text.size() <= maxChars) return text;
+        size_t start = text.size() - maxChars;
+        const size_t line = text.find(L'\n', start);
+        if (line != std::wstring::npos && line - start < 300) start = line + 1;
+        else
+        {
+            const size_t space = text.find(L' ', start);
+            if (space != std::wstring::npos && space - start < 60) start = space + 1;
+        }
+        if (start < text.size() && text[start] >= 0xDC00 && text[start] <= 0xDFFF) ++start;   // never half a surrogate pair
+        return text.substr(start);
+    }
+
+    // A web document's main region (ARIA role "main": the open conversation or message rather than the list of
+    // chats or folders beside it), when the page marks one and it says enough.
+    bool ReadMainRegion(IUIAutomation* automation, IUIAutomationElement* doc, size_t maxChars, std::wstring& text, bool& timedOut)
+    {
+        VARIANT v;
+        VariantInit(&v);
+        v.vt = VT_I4;
+        v.lVal = UIA_MainLandmarkTypeId;
+        ComPtr<IUIAutomationCondition> cond;
+        if (FAILED(automation->CreatePropertyCondition(UIA_LandmarkTypePropertyId, v, cond.GetAddressOf())) || !cond) return false;
+        ComPtr<IUIAutomationElement> main;
+        HRESULT hr = doc->FindFirst(TreeScope_Descendants, cond.Get(), main.GetAddressOf());
+        timedOut = timedOut || IsTimeout(hr);
+        if (FAILED(hr) || !main) return false;
+        BOOL offscreen = FALSE;
+        if (SUCCEEDED(main->get_CurrentIsOffscreen(&offscreen)) && offscreen) return false;
+        ComPtr<IUIAutomationTextPattern> pattern;
+        hr = doc->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(pattern.GetAddressOf()));
+        timedOut = timedOut || IsTimeout(hr);
+        if (FAILED(hr) || !pattern) return false;
+        ComPtr<IUIAutomationTextRange> range;
+        hr = pattern->RangeFromChild(main.Get(), range.GetAddressOf());
+        timedOut = timedOut || IsTimeout(hr);
+        if (FAILED(hr) || !range) return false;
+        BSTR b = nullptr;
+        hr = range->GetText(static_cast<int>((std::min<size_t>)(maxChars, 200000)), &b);
+        timedOut = timedOut || IsTimeout(hr);
+        if (FAILED(hr) || !b) return false;
+        std::wstring t(b, SysStringLen(b));
+        SysFreeString(b);
+        if (!HasVisibleText(t) || t.size() < 200) return false;
+        text.swap(t);
+        return true;
+    }
+
+    // Names of the visible text, list items, cells and links of a window, in tree order (bounded).
+    void WalkWindowNames(IUIAutomationElement* rootEl, IUIAutomationTreeWalker* walker, IUIAutomationCacheRequest* cache,
+                         size_t maxChars, ULONGLONG started, const std::atomic<bool>* cancel, std::wstring& text,
+                         int& visited, bool& timedOut, bool& cancelled)
+    {
+        std::vector<ComPtr<IUIAutomationElement>> stack;
+        auto pushChildren = [&](IUIAutomationElement* el)
+        {
+            std::vector<ComPtr<IUIAutomationElement>> children;
+            ComPtr<IUIAutomationElement> child;
+            HRESULT hr = cache ? walker->GetFirstChildElementBuildCache(el, cache, child.GetAddressOf())
+                               : walker->GetFirstChildElement(el, child.GetAddressOf());
+            if (FAILED(hr)) { timedOut = timedOut || IsTimeout(hr); return; }
+            while (child && children.size() < static_cast<size_t>(kMaxChildren))
+            {
+                children.push_back(child);
+                ComPtr<IUIAutomationElement> next;
+                hr = cache ? walker->GetNextSiblingElementBuildCache(child.Get(), cache, next.GetAddressOf())
+                           : walker->GetNextSiblingElement(child.Get(), next.GetAddressOf());
+                if (FAILED(hr)) { timedOut = timedOut || IsTimeout(hr); break; }
+                child = next;
+            }
+            for (auto it = children.rbegin(); it != children.rend(); ++it) stack.push_back(*it);
+        };
+        pushChildren(rootEl);
+        std::wstring last;
+        while (!stack.empty() && text.size() < maxChars && visited < kMaxNodes * 3)
+        {
+            if (Cancelled(cancel)) { cancelled = true; text.clear(); return; }
+            if (GetTickCount64() - started > kWalkBudgetMs * 2) { timedOut = true; break; }
+            ComPtr<IUIAutomationElement> el = stack.back();
+            stack.pop_back();
+            ++visited;
+            const ElementProps p = ReadProps(el.Get(), cache != nullptr);
+            if (p.offscreen || p.password || SkipsSubtree(p.type)) continue;
+            // A text surface (a terminal's buffer): what it shows on screen. Never an edit box (SkipsSubtree).
+            if (p.textPattern && (p.type == UIA_TextControlTypeId || p.type == UIA_PaneControlTypeId || p.type == UIA_CustomControlTypeId))
+            {
+                const std::wstring visible = VisibleText(el.Get(), maxChars - (std::min)(maxChars, text.size()), timedOut);
+                if (!visible.empty())
+                {
+                    if (!text.empty()) text.push_back(L'\n');
+                    text.append(visible);
+                    last.clear();
+                    continue;
+                }
+            }
+            const bool leaf = p.type == UIA_TextControlTypeId || p.type == UIA_HyperlinkControlTypeId;
+            const bool item = p.type == UIA_ListItemControlTypeId || p.type == UIA_DataItemControlTypeId ||
+                              p.type == UIA_HeaderItemControlTypeId || p.type == UIA_TreeItemControlTypeId;
+            if ((leaf || item) && HasVisibleText(p.name))
+            {
+                if (p.name != last)
+                {
+                    if (!text.empty()) text.push_back(L'\n');
+                    text.append(p.name);
+                    last = p.name;
+                }
+                continue;       // an item's name already says what its parts show
+            }
+            if (leaf) continue;
+            pushChildren(el.Get());
+        }
+        if (text.size() > maxChars) text.resize(maxChars);
+    }
+}
+
+AddressBarReader::Status AddressBarReader::ReadWindowText(HWND root, size_t maxChars, const std::atomic<bool>* cancel,
+                                                          std::wstring& text, std::string* detail)
+{
+    text.clear();
+    if (detail) detail->clear();
+    if (!Ready()) return Status::Unavailable;
+    if (!IsWindow(root)) return Status::NoWindow;
+    const ULONGLONG started = GetTickCount64();
+    auto note = [detail](const std::string& s)
+    {
+        if (!detail) return;
+        if (!detail->empty()) detail->append(", ");
+        detail->append(s);
+    };
+    ComPtr<IUIAutomation2> timeouts;
+    DWORD previousTimeout = 0, previousConnection = 0;
+    if (SUCCEEDED(m->automation.As(&timeouts)) && timeouts)
+    {
+        if (SUCCEEDED(timeouts->get_TransactionTimeout(&previousTimeout))) timeouts->put_TransactionTimeout(3000);
+        if (SUCCEEDED(timeouts->get_ConnectionTimeout(&previousConnection))) timeouts->put_ConnectionTimeout(3000);
+    }
+    struct Restore
+    {
+        IUIAutomation2* a; DWORD transaction, connection;
+        ~Restore()
+        {
+            if (a && transaction) a->put_TransactionTimeout(transaction);
+            if (a && connection) a->put_ConnectionTimeout(connection);
+        }
+    } restore{ timeouts.Get(), previousTimeout, previousConnection };
+
+    ComPtr<IUIAutomationElement> rootEl;
+    HRESULT hr = m->automation->ElementFromHandle(reinterpret_cast<UIA_HWND>(root), rootEl.GetAddressOf());
+    if (FAILED(hr) || !rootEl)
+    {
+        note("no window element");
+        return FAILED(hr) ? StatusFromHr(hr, root) : Status::Failed;
+    }
+    if (Cancelled(cancel)) return Status::Cancelled;
+
+    // 1. Its documents (a chat or mail app's web view, an editor): the largest on-screen one, then the next.
+    bool timedOut = false;
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_I4;
+    v.lVal = UIA_DocumentControlTypeId;
+    ComPtr<IUIAutomationCondition> cond;
+    ComPtr<IUIAutomationCacheRequest> props;
+    ComPtr<IUIAutomationElementArray> found;
+    int count = 0;
+    if (SUCCEEDED(m->automation->CreatePropertyCondition(UIA_ControlTypePropertyId, v, cond.GetAddressOf())) && cond &&
+        SUCCEEDED(m->automation->CreateCacheRequest(props.GetAddressOf())) && props &&
+        SUCCEEDED(props->AddProperty(UIA_BoundingRectanglePropertyId)) && SUCCEEDED(props->AddProperty(UIA_IsOffscreenPropertyId)))
+    {
+        hr = rootEl->FindAllBuildCache(TreeScope_Subtree, cond.Get(), props.Get(), found.GetAddressOf());
+        timedOut = IsTimeout(hr);
+        if (SUCCEEDED(hr) && found) found->get_Length(&count);
+    }
+    if (Cancelled(cancel)) return Status::Cancelled;
+    if (count > 0)
+    {
+        RECT window{};
+        GetWindowRect(root, &window);
+        std::vector<ComPtr<IUIAutomationElement>> elements;
+        std::vector<PageDocument> documents;
+        for (int i = 0; i < (std::min)(count, 64); ++i)
+        {
+            ComPtr<IUIAutomationElement> el;
+            if (FAILED(found->GetElement(i, el.GetAddressOf())) || !el) continue;
+            PageDocument d;
+            RECT r{}, inside{};
+            if (SUCCEEDED(el->get_CachedBoundingRectangle(&r)) && IntersectRect(&inside, &r, &window))
+                d.area = static_cast<long long>(inside.right - inside.left) * (inside.bottom - inside.top);
+            BOOL offscreen = TRUE;
+            d.onScreen = SUCCEEDED(el->get_CachedIsOffscreen(&offscreen)) && !offscreen && d.area > 0;
+            elements.push_back(el);
+            documents.push_back(d);
+        }
+        const std::vector<size_t> order = PageDocumentOrder(documents);
+        note(std::to_string(count) + (count == 1 ? " document" : " documents"));
+        // The main region of the largest on-screen document, when the page marks one; else what it shows on screen
+        // (the end of it when there is more: an app's navigation comes first, what is open after it).
+        if (!order.empty() && ReadMainRegion(m->automation.Get(), elements[order[0]].Get(), maxChars * 4, text, timedOut))
+        {
+            text = TailOf(text, maxChars);
+            note("main region, " + std::to_string(text.size()) + " characters");
+            return Status::Ok;
+        }
+        if (Cancelled(cancel)) return Status::Cancelled;
+        if (!order.empty())
+        {
+            const std::wstring visible = VisibleText(elements[order[0]].Get(), maxChars * 4, timedOut);
+            if (visible.size() >= 200)
+            {
+                text = TailOf(visible, maxChars);
+                note("visible text, " + std::to_string(text.size()) + " characters");
+                return Status::Ok;
+            }
+        }
+        if (Cancelled(cancel)) return Status::Cancelled;
+        for (size_t n = 0; n < order.size() && n < 2; ++n)
+        {
+            const DocumentRead read = ReadDocument(elements[order[n]].Get(), m->walker.Get(), maxChars, started, cancel, text);
+            if (read.source == DocumentRead::Source::Cancelled) return Status::Cancelled;
+            timedOut = timedOut || read.timedOut;
+            if (!text.empty())
+            {
+                note(std::string(read.source == DocumentRead::Source::Pattern ? "text pattern" : "element names") + ", " +
+                     std::to_string(text.size()) + " characters");
+                return Status::Ok;
+            }
+        }
+    }
+    else note("no document");
+
+    // 2. Otherwise the names of what the window shows.
+    int visited = 0;
+    bool cancelled = false;
+    WalkWindowNames(rootEl.Get(), m->walker.Get(), m->textCache.Get(), maxChars, started, cancel, text, visited, timedOut, cancelled);
+    if (cancelled) return Status::Cancelled;
+    note(std::to_string(visited) + " elements" + (text.empty() ? ", no text" : ", " + std::to_string(text.size()) + " characters") +
+         (timedOut ? ", timed out" : ""));
+    if (!text.empty()) return Status::Ok;
+    return timedOut ? Status::Timeout : Status::Failed;
+}
+
 void AddressBarReader::Forget(HWND root)
 {
     if (!m)

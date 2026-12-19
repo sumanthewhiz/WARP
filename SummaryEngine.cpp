@@ -1,5 +1,6 @@
 #include "framework.h"
 #include "SummaryEngine.h"
+#include "ContentSketch.h"
 #include "AppCatalog.h"
 #include "ContentExtract.h"
 #include "CpuLimit.h"
@@ -174,11 +175,29 @@ namespace
         return w.score >= 3;
     }
 
+    // A browser or a document viewer used as itself (no window context): its pages / documents are the
+    // activity, so beside them the app adds nothing but its catalog description.
+    bool RedundantApp(const WindowSubject& w, bool havePages, bool haveFiles)
+    {
+        if (w.subject.kind != "app" || !w.subject.context.empty()) return false;
+        const AppCatalog::Entry* e = AppCatalog::Find(w.subject.locator, w.subject.aumid);
+        if (!e) return false;
+        return (e->role == "browser" && havePages) || (e->role == "content" && haveFiles);
+    }
+
     // Coverage first (the most significant item of each kind present), then by significance.
     std::vector<WindowSubject> Select(const std::vector<WindowSubject>& all, size_t maxItems)
     {
+        bool havePages = false, haveFiles = false;
+        for (const WindowSubject& w : all)
+        {
+            if (!Significant(w)) continue;
+            havePages = havePages || w.subject.kind == "web";
+            haveFiles = haveFiles || w.subject.kind == "document" || w.subject.kind == "image";
+        }
         std::vector<WindowSubject> pool;
-        for (const WindowSubject& w : all) if (Significant(w)) pool.push_back(w);
+        for (const WindowSubject& w : all)
+            if (Significant(w) && !RedundantApp(w, havePages, haveFiles)) pool.push_back(w);
         std::vector<WindowSubject> out;
         std::set<int64_t> taken;
         for (const char* kind : { "document", "web", "app", "image" })
@@ -197,19 +216,24 @@ namespace
         return out;
     }
 
-    // Exact inputs (cache key) and coarse inputs (what changed enough to refresh in the background).
-    std::string Signature(const std::string& scope, int64_t windowMs, const std::vector<WindowSubject>& items, bool coarse)
+    // Cache key of a context summary: the period length, the items and the summary version of each. The
+    // order and the engagement (minutes of use, opens, ...) are left out on purpose: time spent growing by a
+    // few minutes does not change what the period was about, so it must not cost a new summary.
+    std::string Signature(const std::string& scope, int64_t windowMs, const std::vector<WindowSubject>& items)
     {
+        std::vector<std::string> parts;
+        for (const WindowSubject& w : items) parts.push_back(w.subject.key + "#" + std::to_string(w.subject.summaryId));
+        std::sort(parts.begin(), parts.end());
         std::string s = scope + "|" + std::to_string(windowMs / 60000) + "|" + std::to_string(SummaryPrompts::kPromptVersion);
-        for (const WindowSubject& w : items)
-        {
-            s += "|" + w.subject.key + "#" + std::to_string(w.subject.summaryId);
-            if (!coarse)
-                s += ":" + std::to_string(w.activeSecs / 120) + "," + std::to_string(w.opens) + "," + std::to_string(w.edits) + "," +
-                     std::to_string(w.visits) + "," + std::to_string(w.launches);
-        }
+        for (const std::string& p : parts) s += "|" + p;
         return Evidence::Fingerprint(s).substr(0, 32);
     }
+
+    // How old an overview of the same period length may be to stand in while a newer one is written:
+    // a quarter of the period, between 3 minutes and 2 hours.
+    int64_t StaleLimitMs(int64_t windowMs) { return (std::max)(3LL * 60000, (std::min)(windowMs / 4, 2LL * 3600000)); }
+    // An overview of a period length is rewritten at most this often while an earlier one can be shown.
+    constexpr int64_t kContextRewriteMs = 10 * 60000;
 
     SummaryPrompts::ContextInput ContextInputFor(int64_t startMs, int64_t endMs, const std::vector<WindowSubject>& items)
     {
@@ -264,6 +288,27 @@ namespace
 
     // How long a visited page may take to deliver its text before it is summarized from its title.
     constexpr int64_t kPageTextWaitMs = 45000;
+    // A page whose content changed is summarized again at most this often.
+    constexpr int64_t kResummarizeMs = 30 * 60000;
+    // An app window whose text changed is summarized again at most this often (a chat or a mailbox changes often).
+    constexpr int64_t kAppResummarizeMs = 10 * 60000;
+    // How long an app window's text waits for its subject: the window becomes a subject with its focus episode's
+    // first stored row (the episode's first checkpoint, or its end).
+    constexpr int64_t kAppSubjectWaitMs = 3 * 60000;
+
+    // FILETIME (100 ns since 1601) -> UTC milliseconds since 1970 (0 if before 1970).
+    int64_t FileTimeMs(uint64_t ft)
+    {
+        const uint64_t epoch = 116444736000000000ULL;
+        return ft > epoch ? (int64_t)((ft - epoch) / 10000) : 0;
+    }
+
+    // The text read now is the content the current summary was written from (or a near-duplicate of it).
+    bool SameAsSummarized(const SubjectInfo& s, const ContentSketch::Sketch& now)
+    {
+        ContentSketch::Sketch before;
+        return !s.contentSketch.empty() && ContentSketch::Parse(s.contentSketch, before) && ContentSketch::SameContent(before, now);
+    }
 
     // The summary of a known app: the shipped catalog text (no model involved).
     SummaryWrite CatalogSummary(const AppCatalog::Entry& e, const std::string& key, int64_t subjectId, int64_t triggerMs)
@@ -276,6 +321,43 @@ namespace
         w.detailed = e.detailed;
         w.method = "catalog";
         w.source = "catalog";
+        w.triggerMs = triggerMs;
+        return w;
+    }
+
+    // The end of an app window's text within maxChars, from a line or word start: what is open in an app (the conversation,
+    // the message, a terminal's newest output) comes after its navigation.
+    std::wstring TailText(const std::wstring& text, size_t maxChars, bool& truncated)
+    {
+        truncated = text.size() > maxChars;
+        if (!truncated) return text;
+        size_t start = text.size() - maxChars;
+        const size_t line = text.find(L'\n', start);
+        if (line != std::wstring::npos && line - start < 300) start = line + 1;
+        else
+        {
+            const size_t space = text.find(L' ', start);
+            if (space != std::wstring::npos && space - start < 60) start = space + 1;
+        }
+        if (start < text.size() && text[start] >= 0xDC00 && text[start] <= 0xDFFF) ++start;
+        return text.substr(start);
+    }
+
+    // An app window's summary from what its title says it showed, without the model ("Chat with A and B in
+    // Microsoft Teams"). Replaced once the window's text has been read and summarized.
+    SummaryWrite TitleSummary(const std::wstring& context, const std::wstring& locator, const std::wstring& aumid,
+                              const std::string& key, int64_t subjectId, int64_t triggerMs)
+    {
+        const std::wstring app = ActivityStore::SubjectForApp(locator, aumid, std::wstring()).display;
+        const SummaryPrompts::ItemSummary t = SummaryPrompts::TitleItem(WarpJson::WideToUtf8(app), WarpJson::WideToUtf8(context));
+        SummaryWrite w;
+        w.subjectKey = key;
+        w.subjectId = subjectId;
+        w.fingerprint = "title";
+        w.brief = t.brief;
+        w.detailed = t.detailed;
+        w.method = "title";
+        w.source = "title";
         w.triggerMs = triggerMs;
         return w;
     }
@@ -459,6 +541,7 @@ void SummaryEngine::Push(Job j)
                 q.triggerMs = (std::max)(q.triggerMs, j.triggerMs);
                 q.notBeforeMs = (std::min)(q.notBeforeMs, j.notBeforeMs);
                 if (j.page) q.page = j.page;          // the newest page text wins
+                if (j.app) q.app = j.app;             // the newest window text wins
                 if (j.subjectId) q.subjectId = j.subjectId;
                 return;
             }
@@ -500,6 +583,16 @@ void SummaryEngine::OnSubjectSignal(WriterContext&, const SubjectSignal& s)
     if (s.subject.kind == "app")
     {
         if (!cfg.apps || (s.currentSummaryId && s.state == "ready")) return;
+        // A window that showed something its title names: summarized from its title right away (a non-blocking store
+        // write, no model); the window's text, once read, replaces that.
+        if (!s.subject.context.empty())
+        {
+            if (s.currentSummaryId || m_paused.load() || !m_store) return;
+            SummaryWrite w = TitleSummary(s.subject.context, s.subject.locator, s.subject.aumid, s.subject.key, s.subjectId, s.eventMs);
+            w.expectedSummaryId = 0;
+            m_store->WriteSummary(w);
+            return;
+        }
         // A known app's summary is the catalog text: written right away (a non-blocking store write), so
         // it never waits in the queue behind minutes of model work.
         if (const AppCatalog::Entry* e = AppCatalog::Find(s.subject.locator, s.subject.aumid))
@@ -539,11 +632,11 @@ void SummaryEngine::OnClearAll(WriterContext& w) { OnPurge(w); }
 
 void SummaryEngine::OnPurge(WriterContext&)
 {
-    // Captured page text may belong to purged pages: drop every queued text now.
+    // Captured page and window text may belong to purged items: drop every queued text now.
     std::lock_guard<std::mutex> lk(m_mtx);
     for (auto it = m_queue.begin(); it != m_queue.end();)
     {
-        if (it->type == Job::Page || it->type == Job::WebMetadata)
+        if (it->type == Job::Page || it->type == Job::WebMetadata || it->type == Job::AppContent)
         {
             m_queuedKeys.erase(std::to_string((int)it->type) + "|" + it->key);
             it = m_queue.erase(it);
@@ -551,6 +644,21 @@ void SummaryEngine::OnPurge(WriterContext&)
         else ++it;
     }
     m_lastChecked.clear();
+}
+
+void SummaryEngine::OnWithhold(WriterContext&, const std::string& key)
+{
+    // Only work about the withheld document goes: page and window text captured for other items stays queued.
+    std::lock_guard<std::mutex> lk(m_mtx);
+    for (auto it = m_queue.begin(); it != m_queue.end();)
+    {
+        if (it->key == key)
+        {
+            m_queuedKeys.erase(std::to_string((int)it->type) + "|" + it->key);
+            it = m_queue.erase(it);
+        }
+        else ++it;
+    }
 }
 
 void SummaryEngine::SubmitPageText(PageText page)
@@ -567,6 +675,25 @@ void SummaryEngine::SubmitPageText(PageText page)
     j.triggerMs = page.capturedMs ? page.capturedMs : NowMs();
     j.priority = P_FRESH;
     j.page = std::make_shared<PageText>(std::move(page));
+    std::lock_guard<std::mutex> lk(m_mtx);
+    if (m_stop) return;
+    Push(std::move(j));
+}
+
+void SummaryEngine::SubmitAppText(AppText text)
+{
+    Config cfg;
+    {
+        std::lock_guard<std::mutex> lk(m_cfgMtx);
+        cfg = m_cfg;
+    }
+    if (!cfg.enabled || !cfg.apps || !cfg.appContent || text.subjectKey.empty() || m_paused.load()) return;
+    Job j;
+    j.type = Job::AppContent;
+    j.key = text.subjectKey;
+    j.triggerMs = text.capturedMs ? text.capturedMs : NowMs();
+    j.priority = P_FRESH;
+    j.app = std::make_shared<AppText>(std::move(text));
     std::lock_guard<std::mutex> lk(m_mtx);
     if (m_stop) return;
     Push(std::move(j));
@@ -634,6 +761,10 @@ void SummaryEngine::Loop()
         if (have)
         {
             ResetEvent(m_cancel);
+            m_wrote = false;
+#ifdef WARP_UNIT_TESTS
+            if (m_beforeJob) m_beforeJob();
+#endif
             try { Process(job); }
             catch (const std::exception& e)
             {
@@ -643,6 +774,9 @@ void SummaryEngine::Loop()
                 m_status.lastError = e.what();
             }
             catch (...) { WARP_LOG_ERROR("summary", "job failed: unknown exception"); }
+            // The next job reads the store: let this job's writes commit first, or a second trigger for the
+            // same item would not see the summary just written and summarize it again.
+            if (m_wrote && m_store) m_store->RunSync([](WriterContext&) {}, 10000);
             {
                 std::lock_guard<std::mutex> lk(m_statusMtx);
                 m_status.currentJob.clear();
@@ -658,6 +792,17 @@ void SummaryEngine::Loop()
     CoUninitialize();
 }
 
+// Engine-thread writes (never from the writer thread: Loop waits for them to commit).
+void SummaryEngine::StoreSummary(const SummaryWrite& w)
+{
+    if (m_store && m_store->WriteSummary(w)) m_wrote = true;
+}
+
+void SummaryEngine::StoreState(const SubjectStateWrite& st)
+{
+    if (m_store && m_store->WriteSubjectState(st)) m_wrote = true;
+}
+
 void SummaryEngine::Process(Job& j)
 {
     switch (j.type)
@@ -666,7 +811,14 @@ void SummaryEngine::Process(Job& j)
     case Job::Page: ProcessPage(j); break;
     case Job::WebMetadata: ProcessWebMetadata(j); break;
     case Job::Context: ProcessContext(j); break;
+    case Job::AppContent: ProcessAppContent(j); break;
     }
+}
+
+void SummaryEngine::NoteReused()
+{
+    std::lock_guard<std::mutex> lk(m_statusMtx);
+    ++m_status.reused;
 }
 
 void SummaryEngine::Housekeeping()
@@ -760,21 +912,24 @@ void SummaryEngine::Housekeeping()
     if (cfg.contextRefreshMinutes > 0 && now - m_lastRefreshMs >= (int64_t)cfg.contextRefreshMinutes * 60000)
     {
         m_lastRefreshMs = now;
-        const auto items = Select(m_store->WindowSubjects(now - hour, now, SUBJECT_ALL, 64), 12);
-        const std::string coarse = Signature("all", hour, items, true);
-        if (!items.empty() && coarse != m_lastRefreshCoarse)
+        const auto items = Select(m_store->WindowSubjects(now - hour, now, SUBJECT_ALL, 64), 20);
+        const std::string inputs = Signature("all", hour, items);
+        if (!items.empty() && inputs != m_lastRefreshCoarse)
         {
-            m_lastRefreshCoarse = coarse;
+            m_lastRefreshCoarse = inputs;
             ContextRequest r;
             r.startMs = now - hour;
             r.endMs = now;
             std::shared_ptr<ContextTask> task;
             BuildContext(r, task);
-            if (task)
+            ContextSummaryRow existing;
+            if (task && !m_store->FindContextSummary(task->scope, task->signature, existing))
             {
                 std::lock_guard<std::mutex> lk(m_mtx);
-                if (!m_contextTasks.count(task->signature))
+                int64_t& last = m_contextQueuedMs[task->scope + "|" + std::to_string(hour / 60000)];
+                if (!m_contextTasks.count(task->signature) && now - last >= kContextRewriteMs)
                 {
+                    last = now;
                     m_contextTasks[task->signature] = task;
                     Job j;
                     j.type = Job::Context;
@@ -1089,7 +1244,8 @@ bool SummaryEngine::Generate(const SummaryPrompts::ModelRequest& req, const std:
 // Per-item summaries
 // ---------------------------------------------------------------------
 void SummaryEngine::WriteFallback(const SubjectInfo& s, const SummaryPrompts::ItemInput& in, const std::string& fingerprint,
-                                  const std::string& detail, int64_t triggerMs, const std::string& source)
+                                  const std::string& detail, int64_t triggerMs, const std::string& source, int64_t sourceModifiedMs,
+                                  const std::string& contentSketch)
 {
     bool extractive = false;
     SummaryPrompts::ItemSummary sum = SummaryPrompts::FallbackItem(in, extractive);
@@ -1105,10 +1261,21 @@ void SummaryEngine::WriteFallback(const SubjectInfo& s, const SummaryPrompts::It
     w.inputChars = (int64_t)in.content.size();
     w.triggerMs = triggerMs;
     w.stateDetail = detail;
+    w.sourceModifiedMs = sourceModifiedMs;
+    w.contentSketch = contentSketch;
     w.expectedSummaryId = s.summaryId;   // decided on this state: never supersede a summary written meanwhile
-    m_store->WriteSummary(w);
+    StoreSummary(w);
     std::lock_guard<std::mutex> lk(m_statusMtx);
     ++m_status.fallbacks;
+}
+
+void SummaryEngine::WithholdProtected(const SubjectInfo& s, const std::string& reason)
+{
+    int64_t rows = 0;
+    if (m_store && !m_store->Withhold(s.key, reason, rows))
+        WARP_LOG_WARN("summary", "a protected document could not be withheld (store busy); retried at its next use");
+    std::lock_guard<std::mutex> lk(m_statusMtx);
+    ++m_status.withheld;
 }
 
 void SummaryEngine::Fail(const SubjectInfo& s, const std::string& error, bool countAttempt)
@@ -1121,7 +1288,7 @@ void SummaryEngine::Fail(const SubjectInfo& s, const std::string& error, bool co
     st.countAttempt = countAttempt;
     const int attempts = s.attempts + (countAttempt ? 1 : 0);
     st.nextAttemptMs = NowMs() + (std::min<int64_t>)(5LL * 60000 << (std::min)(attempts, 8), 24LL * 3600000);
-    m_store->WriteSubjectState(st);
+    StoreState(st);
     std::lock_guard<std::mutex> lk(m_statusMtx);
     ++m_status.failures;
     m_status.lastError = error.substr(0, 300);
@@ -1171,7 +1338,7 @@ void SummaryEngine::ProcessDocument(const SubjectInfo& s, const Job& j)
         st.subjectKey = s.key;
         st.state = "skipped";
         st.detail = "excluded by settings";
-        m_store->WriteSubjectState(st);
+        StoreState(st);
         std::lock_guard<std::mutex> lk(m_statusMtx);
         ++m_status.skipped;
         return;
@@ -1186,10 +1353,15 @@ void SummaryEngine::ProcessDocument(const SubjectInfo& s, const Job& j)
     const uint64_t size = ((uint64_t)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
     const uint64_t mtime = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | fad.ftLastWriteTime.dwLowDateTime;
     const std::string fingerprint = std::to_string(size) + ":" + Hex16(mtime) + (placeholder ? ":cloud" : "");
+    const int64_t modifiedMs = FileTimeMs(mtime);
     std::string modelReason;
     const bool modelOk = ModelUsable(modelReason);
     // Unchanged since the last summary (and that summary used the model when the model is available).
-    if (s.summaryId && s.fingerprint == fingerprint && (s.method == "model" || !modelOk)) return;
+    if (s.summaryId && s.fingerprint == fingerprint && (s.method == "model" || !modelOk))
+    {
+        NoteReused();
+        return;
+    }
     // Re-summarize a changed document at most every 10 minutes (autosave bursts).
     if (s.summaryId && s.method == "model" && now - s.summaryCreatedMs < 10 * 60000)
     {
@@ -1203,7 +1375,7 @@ void SummaryEngine::ProcessDocument(const SubjectInfo& s, const Job& j)
     const std::string notRead = NotReadReason(fad, path);
     if (!notRead.empty())
     {
-        if (!s.summaryId || s.fingerprint != fingerprint) WriteFallback(s, in, fingerprint, notRead, trigger, "metadata");
+        if (!s.summaryId || s.fingerprint != fingerprint) WriteFallback(s, in, fingerprint, notRead, trigger, "metadata", modifiedMs);
         return;
     }
     std::string source, code;
@@ -1211,14 +1383,19 @@ void SummaryEngine::ProcessDocument(const SubjectInfo& s, const Job& j)
     if (!ExtractText(path, cfg.maxDocumentChars, in, source, truncated, code))
     {
         if (code == "worker:cancelled") return;
+        if (code == "password_protected")
+        {
+            WithholdProtected(s, code);
+            return;
+        }
         if (code.rfind("worker:", 0) == 0)
         {
             // A crash or hang while parsing this file: after repeated failures settle for a metadata summary.
-            if (s.attempts >= 2) WriteFallback(s, in, fingerprint, "content could not be read (" + code.substr(7) + ")", trigger, "metadata");
+            if (s.attempts >= 2) WriteFallback(s, in, fingerprint, "content could not be read (" + code.substr(7) + ")", trigger, "metadata", modifiedMs);
             else Fail(s, "content extraction " + code.substr(7), true);
             return;
         }
-        WriteFallback(s, in, fingerprint, ExtractionReason(code), trigger, "metadata");
+        WriteFallback(s, in, fingerprint, ExtractionReason(code), trigger, "metadata", modifiedMs);
         return;
     }
     const std::string text = in.content;
@@ -1229,12 +1406,13 @@ void SummaryEngine::ProcessDocument(const SubjectInfo& s, const Job& j)
         st.subjectKey = s.key;
         st.fingerprint = fingerprint;
         st.state = "ready";
-        m_store->WriteSubjectState(st);
+        StoreState(st);
+        NoteReused();
         return;
     }
     if (!modelOk)
     {
-        WriteFallback(s, in, fingerprint, "model unavailable: " + modelReason, trigger, source);
+        WriteFallback(s, in, fingerprint, "model unavailable: " + modelReason, trigger, source, modifiedMs);
         return;
     }
     std::string out, stats, gerr;
@@ -1243,7 +1421,7 @@ void SummaryEngine::ProcessDocument(const SubjectInfo& s, const Job& j)
     if (!Generate(SummaryPrompts::BuildItemRequest(in), std::string(), 0, 0, out, stats, gerr, cancelled))
     {
         if (cancelled) { std::lock_guard<std::mutex> lk(m_mtx); Job again = j; again.priority = P_BACKLOG; Push(std::move(again)); return; }
-        if (s.attempts >= 2) WriteFallback(s, in, fingerprint, "model failed: " + gerr, trigger, source);
+        if (s.attempts >= 2) WriteFallback(s, in, fingerprint, "model failed: " + gerr, trigger, source, modifiedMs);
         else Fail(s, gerr, true);
         return;
     }
@@ -1252,13 +1430,14 @@ void SummaryEngine::ProcessDocument(const SubjectInfo& s, const Job& j)
     if (!SummaryPrompts::ParseItemOutput(out, sum, why))
     {
         WARP_LOG_WARN("summary", "document summary rejected (%s)", why.c_str());
-        WriteFallback(s, in, fingerprint, "model output rejected: " + why, trigger, source);
+        WriteFallback(s, in, fingerprint, "model output rejected: " + why, trigger, source, modifiedMs);
         return;
     }
     SummaryWrite w;
     w.subjectKey = s.key;
     w.subjectId = s.id;
     w.fingerprint = fingerprint;
+    w.sourceModifiedMs = modifiedMs;
     w.contentHash = hash;
     w.brief = sum.brief;
     w.detailed = sum.detailed;
@@ -1271,7 +1450,7 @@ void SummaryEngine::ProcessDocument(const SubjectInfo& s, const Job& j)
     w.triggerMs = trigger;
     w.durationMs = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     w.statsJson = stats;
-    m_store->WriteSummary(w);
+    StoreSummary(w);
     std::lock_guard<std::mutex> lk(m_statusMtx);
     ++m_status.summarized;
     m_status.lastSummaryMs = NowMs();
@@ -1298,7 +1477,7 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
         st.subjectKey = s.key;
         st.state = "skipped";
         st.detail = "excluded by settings";
-        m_store->WriteSubjectState(st);
+        StoreState(st);
         return;
     }
     WIN32_FILE_ATTRIBUTE_DATA fad = {};
@@ -1311,10 +1490,15 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
     const uint64_t size = ((uint64_t)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
     const uint64_t mtime = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | fad.ftLastWriteTime.dwLowDateTime;
     const std::string fingerprint = std::to_string(size) + ":" + Hex16(mtime) + (placeholder ? ":cloud" : "");
+    const int64_t modifiedMs = FileTimeMs(mtime);
     std::string modelReason;
     const bool modelOk = ModelUsable(modelReason) && !m_mmprojPath.empty();
     if (modelReason.empty() && m_mmprojPath.empty()) modelReason = "vision projector not installed";
-    if (s.summaryId && s.fingerprint == fingerprint && (s.method == "model" || !modelOk)) return;
+    if (s.summaryId && s.fingerprint == fingerprint && (s.method == "model" || !modelOk))
+    {
+        NoteReused();
+        return;
+    }
     if (s.summaryId && s.method == "model" && now - s.summaryCreatedMs < 10 * 60000)
     {
         Job later = j;
@@ -1328,7 +1512,7 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
     if (!notRead.empty() || !modelOk)
     {
         if (!s.summaryId || s.fingerprint != fingerprint)
-            WriteFallback(s, in, fingerprint, !notRead.empty() ? notRead : "model unavailable: " + modelReason, trigger, "metadata");
+            WriteFallback(s, in, fingerprint, !notRead.empty() ? notRead : "model unavailable: " + modelReason, trigger, "metadata", modifiedMs);
         return;
     }
     std::string rgb, code;
@@ -1338,11 +1522,11 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
         if (code == "worker:cancelled") return;
         if (code.rfind("worker:", 0) == 0)
         {
-            if (s.attempts >= 2) WriteFallback(s, in, fingerprint, "image could not be decoded (" + code.substr(7) + ")", trigger, "metadata");
+            if (s.attempts >= 2) WriteFallback(s, in, fingerprint, "image could not be decoded (" + code.substr(7) + ")", trigger, "metadata", modifiedMs);
             else Fail(s, "image decoding " + code.substr(7), true);
             return;
         }
-        WriteFallback(s, in, fingerprint, ExtractionReason(code), trigger, "metadata");
+        WriteFallback(s, in, fingerprint, ExtractionReason(code), trigger, "metadata", modifiedMs);
         return;
     }
     const std::string hash = Evidence::Fingerprint(rgb);
@@ -1352,7 +1536,7 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
         st.subjectKey = s.key;
         st.fingerprint = fingerprint;
         st.state = "ready";
-        m_store->WriteSubjectState(st);
+        StoreState(st);
         return;
     }
     std::string out, stats, gerr;
@@ -1361,7 +1545,7 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
     if (!Generate(SummaryPrompts::BuildItemRequest(in), rgb, w, h, out, stats, gerr, cancelled))
     {
         if (cancelled) { std::lock_guard<std::mutex> lk(m_mtx); Job again = j; again.priority = P_BACKLOG; Push(std::move(again)); return; }
-        if (s.attempts >= 2) WriteFallback(s, in, fingerprint, "model failed: " + gerr, trigger, "wic");
+        if (s.attempts >= 2) WriteFallback(s, in, fingerprint, "model failed: " + gerr, trigger, "wic", modifiedMs);
         else Fail(s, gerr, true);
         return;
     }
@@ -1370,13 +1554,14 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
     if (!SummaryPrompts::ParseItemOutput(out, sum, why))
     {
         WARP_LOG_WARN("summary", "image summary rejected (%s)", why.c_str());
-        WriteFallback(s, in, fingerprint, "model output rejected: " + why, trigger, "wic");
+        WriteFallback(s, in, fingerprint, "model output rejected: " + why, trigger, "wic", modifiedMs);
         return;
     }
     SummaryWrite sw;
     sw.subjectKey = s.key;
     sw.subjectId = s.id;
     sw.fingerprint = fingerprint;
+    sw.sourceModifiedMs = modifiedMs;
     sw.contentHash = hash;
     sw.brief = sum.brief;
     sw.detailed = sum.detailed;
@@ -1388,7 +1573,7 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
     sw.triggerMs = trigger;
     sw.durationMs = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     sw.statsJson = stats;
-    m_store->WriteSummary(sw);
+    StoreSummary(sw);
     std::lock_guard<std::mutex> lk(m_statusMtx);
     ++m_status.summarized;
     m_status.lastSummaryMs = NowMs();
@@ -1397,12 +1582,21 @@ void SummaryEngine::ProcessImage(const SubjectInfo& s, const Job& j)
 void SummaryEngine::ProcessApp(const SubjectInfo& s, const Job& j)
 {
     const int64_t trigger = j.triggerMs ? j.triggerMs : NowMs();
+    if (!s.context.empty())
+    {
+        // A window subject: its title summary until its text is read (ProcessAppContent).
+        if (s.summaryId) return;
+        SummaryWrite w = TitleSummary(s.context, s.locator, s.aumid, s.key, s.id, trigger);
+        w.expectedSummaryId = 0;
+        StoreSummary(w);
+        return;
+    }
     if (const AppCatalog::Entry* e = AppCatalog::Find(s.locator, s.aumid))
     {
         SummaryWrite w = CatalogSummary(*e, s.key, s.id, trigger);
         if (s.summaryId && s.fingerprint == w.fingerprint) return;
         w.expectedSummaryId = s.summaryId;
-        m_store->WriteSummary(w);
+        StoreSummary(w);
         std::lock_guard<std::mutex> lk(m_statusMtx);
         ++m_status.catalogHits;
         return;
@@ -1462,7 +1656,116 @@ void SummaryEngine::ProcessApp(const SubjectInfo& s, const Job& j)
     w.triggerMs = trigger;
     w.durationMs = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     w.statsJson = stats;
-    m_store->WriteSummary(w);
+    StoreSummary(w);
+    std::lock_guard<std::mutex> lk(m_statusMtx);
+    ++m_status.summarized;
+    m_status.lastSummaryMs = NowMs();
+}
+
+void SummaryEngine::ProcessAppContent(const Job& j)
+{
+    if (!j.app) return;
+    Config cfg;
+    {
+        std::lock_guard<std::mutex> lk(m_cfgMtx);
+        cfg = m_cfg;
+    }
+    if (!cfg.apps || !cfg.appContent) return;
+    SubjectInfo s;
+    if (!m_store->GetSubject(j.key, s))
+    {
+        // The window becomes a subject with its focus episode's first stored row: wait for it a little.
+        if (NowMs() - j.triggerMs < kAppSubjectWaitMs)
+        {
+            Job again = j;
+            again.notBeforeMs = NowMs() + 10000;
+            std::lock_guard<std::mutex> lk(m_mtx);
+            Push(std::move(again));
+        }
+        return;
+    }
+    if (s.kind != "app") return;
+    {
+        std::lock_guard<std::mutex> lk(m_statusMtx);
+        m_status.currentJob = "app: " + U8(s.display);
+    }
+    bool truncated = false;
+    const std::wstring normalized = TailText(ContentExtract::NormalizeText(j.app->text), (size_t)cfg.maxDocumentChars, truncated);
+    if (normalized.size() < 40) return;          // nothing beyond what the title says
+    const std::string content = U8(normalized);
+    const std::string hash = Evidence::Fingerprint(content);
+    const ContentSketch::Sketch sketch = ContentSketch::Compute(normalized);
+    const bool window = !s.context.empty();
+    // Compared with: a window subject's current summary; for an app whose title names only the app ("WhatsApp"),
+    // the newest version written from its text - what an earlier visit showed.
+    SubjectInfo prev;
+    bool havePrev = false;
+    if (window)
+    {
+        havePrev = s.summaryId && !s.contentSketch.empty();
+        if (havePrev) prev = s;
+    }
+    else havePrev = m_store->LatestContentSummary(s.id, prev);
+    if (havePrev && (prev.contentHash == hash || SameAsSummarized(prev, sketch)))
+    {
+        if (!window && m_store->LinkEpisodeSummary(j.app->episodeId, s.id, prev.summaryId)) m_wrote = true;
+        NoteReused();
+        return;
+    }
+    // Changed: summarized again, but a window that keeps changing (a busy chat) at most every 10 minutes.
+    if (havePrev && NowMs() - prev.summaryCreatedMs < kAppResummarizeMs) return;
+    // Without the model the window keeps its title summary: its text is never stored.
+    std::string modelReason;
+    if (!ModelUsable(modelReason)) return;
+    SummaryPrompts::ItemInput in;
+    in.kind = SummaryPrompts::Kind::App;
+    in.appWindow = true;
+    in.name = U8(ActivityStore::SubjectForApp(s.locator, s.aumid, std::wstring()).display);
+    if (const AppCatalog::Entry* e = AppCatalog::Find(s.locator, s.aumid)) in.appAbout = e->brief;
+    in.window = U8(window ? s.context : j.app->windowTitle);
+    in.content = content;
+    std::string out, stats, gerr;
+    bool cancelled = false;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!Generate(SummaryPrompts::BuildItemRequest(in), std::string(), 0, 0, out, stats, gerr, cancelled))
+    {
+        if (cancelled)
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            Job again = j;
+            again.priority = P_BACKLOG;
+            Push(std::move(again));
+        }
+        else WARP_LOG_INFO("summary", "app window not summarized: %s", gerr.c_str());
+        return;
+    }
+    SummaryPrompts::ItemSummary sum;
+    std::string why;
+    if (!SummaryPrompts::ParseItemOutput(out, sum, why))
+    {
+        WARP_LOG_INFO("summary", "app window summary rejected: %s", why.c_str());
+        return;
+    }
+    SummaryWrite w;
+    w.subjectKey = s.key;
+    w.subjectId = s.id;
+    w.fingerprint = hash;
+    w.contentHash = hash;
+    w.contentSketch = ContentSketch::Format(sketch);
+    w.brief = sum.brief;
+    w.detailed = sum.detailed;
+    w.method = "model";
+    w.source = "uia";
+    w.model = m_modelName;
+    w.promptVersion = SummaryPrompts::kPromptVersion;
+    w.inputChars = (int64_t)normalized.size();
+    w.truncated = truncated;
+    w.triggerMs = j.triggerMs;
+    w.durationMs = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    w.statsJson = stats;
+    w.episodeId = j.app->episodeId;
+    w.makeCurrent = window;                      // a bare app keeps its own summary; the visit's rows get this one
+    StoreSummary(w);
     std::lock_guard<std::mutex> lk(m_statusMtx);
     ++m_status.summarized;
     m_status.lastSummaryMs = NowMs();
@@ -1520,18 +1823,30 @@ void SummaryEngine::ProcessPage(const Job& j)
     in.location = U8(j.page->host.empty() ? s.host : j.page->host);
     in.content = U8(normalized);
     const std::string hash = Evidence::Fingerprint(in.content);
+    const ContentSketch::Sketch sketch = ContentSketch::Compute(normalized);
+    const std::string sketchText = ContentSketch::Format(sketch);
     const int64_t now = NowMs();
-    if (s.summaryId && s.contentHash == hash) return;
-    if (s.summaryId && s.method == "model" && now - s.summaryCreatedMs < 6LL * 3600000) return;
-    if (normalized.size() < 80)
+    std::string modelReason;
+    const bool modelOk = ModelUsable(modelReason);
+    // Unchanged since its summary (word for word, or only counters, clocks and small edits): reuse it - unless
+    // that summary could not use the model and the model is available now.
+    const bool same = s.summaryId && (s.contentHash == hash || SameAsSummarized(s, sketch));
+    if (same && (s.method == "model" || (!modelOk && s.method != "metadata")))
     {
-        if (!s.summaryId) WriteFallback(s, in, hash, "page has too little text", j.triggerMs, "uia");
+        NoteReused();
         return;
     }
-    std::string modelReason;
-    if (!ModelUsable(modelReason))
+    // Changed: summarized again, but a page that keeps changing (a feed, a live page) at most every 30 minutes.
+    if (s.summaryId && s.method == "model" && now - s.summaryCreatedMs < kResummarizeMs) return;
+    if (normalized.size() < 80)
     {
-        if (!s.summaryId || s.method == "metadata") WriteFallback(s, in, hash, "model unavailable: " + modelReason, j.triggerMs, "uia");
+        if (!s.summaryId) WriteFallback(s, in, hash, "page has too little text", j.triggerMs, "uia", 0, sketchText);
+        return;
+    }
+    if (!modelOk)
+    {
+        if (!s.summaryId || s.method == "metadata")
+            WriteFallback(s, in, hash, "model unavailable: " + modelReason, j.triggerMs, "uia", 0, sketchText);
         return;
     }
     std::string out, stats, gerr;
@@ -1540,14 +1855,14 @@ void SummaryEngine::ProcessPage(const Job& j)
     if (!Generate(SummaryPrompts::BuildItemRequest(in), std::string(), 0, 0, out, stats, gerr, cancelled))
     {
         if (cancelled) { std::lock_guard<std::mutex> lk(m_mtx); Job again = j; again.priority = P_BACKLOG; Push(std::move(again)); return; }
-        if (!s.summaryId) WriteFallback(s, in, hash, "model failed: " + gerr, j.triggerMs, "uia");
+        if (!s.summaryId) WriteFallback(s, in, hash, "model failed: " + gerr, j.triggerMs, "uia", 0, sketchText);
         return;
     }
     SummaryPrompts::ItemSummary sum;
     std::string why;
     if (!SummaryPrompts::ParseItemOutput(out, sum, why))
     {
-        if (!s.summaryId || s.method != "model") WriteFallback(s, in, hash, "model output rejected: " + why, j.triggerMs, "uia");
+        if (!s.summaryId || s.method != "model") WriteFallback(s, in, hash, "model output rejected: " + why, j.triggerMs, "uia", 0, sketchText);
         return;
     }
     SummaryWrite w;
@@ -1555,6 +1870,7 @@ void SummaryEngine::ProcessPage(const Job& j)
     w.subjectId = s.id;
     w.fingerprint = hash;
     w.contentHash = hash;
+    w.contentSketch = sketchText;
     w.brief = sum.brief;
     w.detailed = sum.detailed;
     w.method = "model";
@@ -1566,7 +1882,7 @@ void SummaryEngine::ProcessPage(const Job& j)
     w.triggerMs = j.triggerMs;
     w.durationMs = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     w.statsJson = stats;
-    m_store->WriteSummary(w);
+    StoreSummary(w);
     std::lock_guard<std::mutex> lk(m_statusMtx);
     ++m_status.summarized;
     m_status.lastSummaryMs = NowMs();
@@ -1595,7 +1911,7 @@ SummaryEngine::ContextResult SummaryEngine::BuildContext(const ContextRequest& r
         res.method = "extractive";
         return res;
     }
-    res.signature = Signature(res.scope, r.endMs - r.startMs, briefItems, false);
+    res.signature = Signature(res.scope, r.endMs - r.startMs, briefItems);
     task = std::make_shared<ContextTask>();
     task->signature = res.signature;
     task->scope = res.scope;
@@ -1636,19 +1952,52 @@ SummaryEngine::ContextResult SummaryEngine::GetContext(const ContextRequest& r)
     }
     if (!cfg.enabled) { res.status = "unavailable"; return res; }
     if (m_paused.load()) { res.status = "paused"; return res; }
+    // The overview written a little earlier for a period of the same length stands in while a newer one
+    // is written - so a caller is never left with only the assembled text when the model wrote one minutes ago.
+    const int64_t windowMs = r.endMs - r.startMs;
+    ContextSummaryRow recent;
+    const bool haveRecent = !r.refresh &&
+        m_store->FindRecentContextSummary(res.scope, windowMs, r.endMs - StaleLimitMs(windowMs), r.endMs + 60000, recent);
     std::unique_lock<std::mutex> lk(m_mtx);
     if (m_stop) { res.status = "unavailable"; return res; }
+    bool queued = true;
     auto existing = m_contextTasks.find(res.signature);
     if (existing == m_contextTasks.end())
     {
-        m_contextTasks[res.signature] = task;
-        Job j;
-        j.type = Job::Context;
-        j.key = res.signature;
-        j.priority = P_CONTEXT;
-        j.triggerMs = NowMs();
-        j.context = task;
-        Push(std::move(j));
+        // A period that ends now (its items keep changing) is rewritten at most every 10 minutes per period length while
+        // an earlier overview can be shown. An earlier period (yesterday afternoon) always gets its own.
+        const int64_t staleMs = StaleLimitMs(windowMs);
+        const bool current = r.endMs >= NowMs() - staleMs;
+        int64_t& last = m_contextQueuedMs[res.scope + "|" + std::to_string(windowMs / 60000)];
+        if (current && haveRecent && NowMs() - last < kContextRewriteMs)
+        {
+            queued = false;
+            // The rewrite of this period queued a little earlier (for slightly different items) may still be running:
+            // it is the newer overview this caller waits for. Never one of another period.
+            for (const auto& kv : m_contextTasks)
+            {
+                const ContextTask& t = *kv.second;
+                if (!t.done && t.kind == "window" && t.scope == res.scope && (t.endMs - t.startMs) / 60000 == windowMs / 60000 &&
+                    t.endMs >= r.endMs - staleMs && t.endMs <= r.endMs + 60000)
+                {
+                    task = kv.second;
+                    queued = true;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            if (current) last = NowMs();
+            m_contextTasks[res.signature] = task;
+            Job j;
+            j.type = Job::Context;
+            j.key = res.signature;
+            j.priority = P_CONTEXT;
+            j.triggerMs = NowMs();
+            j.context = task;
+            Push(std::move(j));
+        }
     }
     else
     {
@@ -1656,8 +2005,24 @@ SummaryEngine::ContextResult SummaryEngine::GetContext(const ContextRequest& r)
         // An on-demand request makes a queued background refresh urgent.
         for (Job& q : m_queue) if (q.type == Job::Context && q.key == res.signature) q.priority = P_CONTEXT;
     }
-    if (r.waitMs > 0)
+    // ...as does a caller waiting for the rewrite it shares.
+    if (queued && r.waitMs > 0)
+        for (Job& q : m_queue) if (q.type == Job::Context && q.context == task) q.priority = P_CONTEXT;
+    if (r.waitMs > 0 && queued)
         m_doneCv.wait_for(lk, std::chrono::milliseconds(r.waitMs), [&] { return task->done || m_stop; });
+    if (haveRecent && !(queued && task->done && task->row.id))
+    {
+        res.status = "ready";
+        res.stale = true;
+        res.updating = queued && !task->done;
+        res.brief = recent.brief;
+        res.detailed = recent.detailed;
+        res.method = recent.method;
+        res.model = recent.model;
+        res.id = recent.id;
+        res.generatedMs = recent.createdMs;
+        return res;
+    }
     if (task->done && task->row.id)
     {
         res.status = "ready";
@@ -1699,7 +2064,7 @@ void SummaryEngine::ProcessContext(const Job& j)
         {
             task->brief = Select(all, 20);
             task->detailed = Select(all, 10);
-            task->signature = Signature(task->scope, task->endMs - task->startMs, task->brief, false);
+            task->signature = Signature(task->scope, task->endMs - task->startMs, task->brief);
         }
     }
     const SummaryPrompts::ContextInput briefIn = ContextInputFor(task->startMs, task->endMs, task->brief);
@@ -1722,13 +2087,18 @@ void SummaryEngine::ProcessContext(const Job& j)
     }
     else if (ModelUsable(modelReason))
     {
-        for (int part = 0; part < 2; ++part)
+        // Step 1: the detailed summary from the items' 2-3 sentence summaries. Step 2: the brief one condensed
+        // from that detail (from the items' one-line summaries when step 1 produced nothing usable).
+        bool haveDetail = false;
+        for (int part = 0; part < 2 && !interrupted; ++part)
         {
-            const bool isDetailed = part == 1;
+            const bool isDetailed = part == 0;
+            const SummaryPrompts::ModelRequest req = isDetailed ? SummaryPrompts::BuildContextRequest(detailedIn, true)
+                : haveDetail ? SummaryPrompts::BuildContextBriefFromDetail(briefIn, detailed)
+                             : SummaryPrompts::BuildContextRequest(briefIn, false);
             std::string out, stats, err;
             bool cancelled = false;
-            if (!Generate(SummaryPrompts::BuildContextRequest(isDetailed ? detailedIn : briefIn, isDetailed), std::string(), 0, 0,
-                          out, stats, err, cancelled))
+            if (!Generate(req, std::string(), 0, 0, out, stats, err, cancelled))
             {
                 if (cancelled) { interrupted = true; break; }
                 WARP_LOG_WARN("summary", "context %s summary failed: %s", isDetailed ? "detailed" : "brief", err.c_str());
@@ -1738,9 +2108,10 @@ void SummaryEngine::ProcessContext(const Job& j)
             if (SummaryPrompts::ParseContextOutput(out, isDetailed, text, why))
             {
                 (isDetailed ? detailed : brief) = text;
+                haveDetail = haveDetail || isDetailed;
                 ++fromModel;
             }
-            else WARP_LOG_WARN("summary", "context summary rejected (%s)", why.c_str());
+            else WARP_LOG_WARN("summary", "context %s summary rejected (%s)", isDetailed ? "detailed" : "brief", why.c_str());
         }
     }
     if (interrupted)

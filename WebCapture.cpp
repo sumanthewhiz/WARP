@@ -10,6 +10,7 @@
 #include "UrlCanonicalizer.h"
 
 #include <objbase.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <atomic>
@@ -510,6 +511,107 @@ std::wstring WebCapture::NormalizeTitle(const std::wstring& rawTitle, const std:
     StripMorePages(s);
     StripLeadingCounters(s);
     return CleanText(s);
+}
+
+std::wstring WebCapture::StripProfileName(const std::wstring& title, const std::vector<std::wstring>& profileNames)
+{
+    if (profileNames.empty()) return title;
+    const size_t sep = LastSeparator(title);
+    if (sep == std::wstring::npos || sep == 0) return title;
+    const std::wstring tail = Lower(CleanText(title.substr(sep + 3)));
+    for (const std::wstring& name : profileNames)
+        if (!name.empty() && Lower(CleanText(name)) == tail) return CleanText(title.substr(0, sep));
+    return title;
+}
+
+std::vector<std::wstring> WebCapture::ProfileNamesFromLocalState(const std::string& localStateJson)
+{
+    std::vector<std::wstring> names;
+    const WarpJson::ParseResult pr = WarpJson::Parse(localStateJson, 64);
+    if (!pr.ok) return names;
+    const auto& profiles = pr.value.get("profile").get("info_cache").members();
+    if (profiles.size() < 2) return names;
+    for (const auto& profile : profiles)
+        for (const char* field : { "name", "shortcut_name" })
+        {
+            const std::string& v = profile.second.get(field).asString();
+            if (v.empty() || v.size() > 100) continue;
+            const std::wstring w = CleanText(WarpJson::Utf8ToWide(v));
+            if (!w.empty() && std::find(names.begin(), names.end(), w) == names.end()) names.push_back(w);
+        }
+    return names;
+}
+
+namespace
+{
+    // %LOCALAPPDATA%\<Vendor>\<Product>\User Data\Local State of a Chromium browser installed as
+    // ...\<Vendor>\<Product>\Application\<browser>.exe (Edge, Chrome, Brave, Vivaldi, ...); "" when there is none.
+    std::wstring LocalStateFor(const std::wstring& exePath)
+    {
+        std::vector<std::wstring> parts;
+        size_t start = 0;
+        for (size_t i = 0; i <= exePath.size(); ++i)
+            if (i == exePath.size() || exePath[i] == L'\\' || exePath[i] == L'/')
+            {
+                if (i > start) parts.push_back(exePath.substr(start, i - start));
+                start = i + 1;
+            }
+        if (parts.size() < 4 || Lower(parts[parts.size() - 2]) != L"application") return std::wstring();
+        PWSTR local = nullptr;
+        if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) || !local) return std::wstring();
+        const std::wstring base = local;
+        CoTaskMemFree(local);
+        const std::wstring product = parts[parts.size() - 3], vendor = parts[parts.size() - 4];
+        for (const std::wstring& dir : { base + L"\\" + vendor + L"\\" + product, base + L"\\" + product })
+        {
+            const std::wstring path = dir + L"\\User Data\\Local State";
+            const DWORD attrs = GetFileAttributesW(path.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) return path;
+        }
+        return std::wstring();
+    }
+
+    // Profile names of a browser, read from its Local State at most every 10 minutes.
+    std::vector<std::wstring> BrowserProfileNames(const std::wstring& exePath)
+    {
+        static std::mutex mtx;
+        struct Entry { std::vector<std::wstring> names; ULONGLONG tick = 0; };
+        static std::unordered_map<std::wstring, Entry> cache;
+        if (exePath.empty()) return std::vector<std::wstring>();
+        const std::wstring key = Lower(exePath);
+        const ULONGLONG now = GetTickCount64();
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            auto it = cache.find(key);
+            if (it != cache.end() && now - it->second.tick < 10 * 60 * 1000) return it->second.names;
+        }
+        std::vector<std::wstring> names;
+        const std::wstring path = LocalStateFor(exePath);
+        if (!path.empty())
+        {
+            HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h != INVALID_HANDLE_VALUE)
+            {
+                LARGE_INTEGER size{};
+                if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < 16 * 1024 * 1024)
+                {
+                    std::string json((size_t)size.QuadPart, '\0');
+                    DWORD got = 0;
+                    if (ReadFile(h, &json[0], (DWORD)json.size(), &got, nullptr))
+                    {
+                        json.resize(got);
+                        names = WebCapture::ProfileNamesFromLocalState(json);
+                    }
+                }
+                CloseHandle(h);
+            }
+        }
+        std::lock_guard<std::mutex> lk(mtx);
+        if (cache.size() > 32) cache.clear();
+        cache[key] = Entry{ names, now };
+        return names;
+    }
 }
 
 std::wstring WebCapture::TitleDedupKey(const std::wstring& normalizedTitle)
@@ -1886,7 +1988,9 @@ void WebCapture::Impl::ProcessCapture(AddressBarReader& reader, bool uiaReady, R
     }
 
     // ---- title (WEB-7) and exclusions (WEB-2) ----
-    const std::wstring display = WebCapture::NormalizeTitle(title, req.browser);
+    // Without the browser's profile name ("Page - Work" in Edge with several profiles): it is not part of the page.
+    const std::wstring display = WebCapture::StripProfileName(WebCapture::NormalizeTitle(title, req.browser),
+                                                              BrowserProfileNames(req.exePath));
     if (Settings::Instance().IsExcludedTitle(title) || Settings::Instance().IsExcludedTitle(display))
     {
         MarkUnrecorded(req, Unrecorded::Excluded, observedMs, observedTick);

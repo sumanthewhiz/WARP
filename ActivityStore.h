@@ -26,6 +26,7 @@
 #include <thread>
 #include <atomic>
 #include <unordered_map>
+#include <unordered_set>
 #include <memory>
 #include <future>
 #include <cstdint>
@@ -41,7 +42,7 @@ static const uint32_t EVENT_TYPE_BROWSING   = 0x04;
 static const uint32_t EVENT_TYPE_APP_FOCUS  = 0x08;
 static const uint32_t EVENT_TYPE_ALL        = 0x0F;
 
-constexpr int kStoreSchemaVersion = 6;
+constexpr int kStoreSchemaVersion = 7;
 
 // Subject kinds (bit flags for filters).
 enum SubjectKindFlag : uint32_t
@@ -217,6 +218,7 @@ struct SubjectRef
     std::wstring locator;           // path, exe path or canonical URL
     std::wstring host;              // web pages: lowercase host
     std::wstring aumid;             // apps
+    std::wstring context;           // apps: what the window was showing, from its title (a chat, folder, mailbox)
 };
 
 // Delivered to sinks (writer thread) after an activity row was stored and linked to its subject.
@@ -240,6 +242,7 @@ struct SubjectInfo
     int64_t      id = 0;
     std::string  key, kind;
     std::wstring display, locator, host, aumid;
+    std::wstring context;           // apps: the window-title context of this app item ("" = the app itself)
     int64_t      firstMs = 0, lastMs = 0;
     std::string  state;             // pending | ready | failed | unsupported | skipped
     std::string  stateDetail;
@@ -253,6 +256,8 @@ struct SubjectInfo
     int64_t      summaryCreatedMs = 0;
     int64_t      summaryTriggerMs = 0;
     bool         truncated = false;
+    int64_t      sourceModifiedMs = 0;  // documents / images: last-write time (UTC ms) of the version summarized
+    std::string  contentSketch;     // pages / app windows: near-duplicate sketch of the text summarized
 };
 
 struct SummaryWrite
@@ -271,11 +276,19 @@ struct SummaryWrite
     int64_t      triggerMs = 0;
     int64_t      durationMs = 0;
     std::string  statsJson;         // tokens / timings (JSON object text)
+    int64_t      sourceModifiedMs = 0;  // documents / images: the file's last-write time (UTC ms) summarized
+    std::string  contentSketch;     // pages / app windows: ContentSketch of the text summarized
     std::string  stateDetail;       // e.g. "metadata only: password protected"
     // >= 0: applied only while the subject's current summary is still this one (0 = none yet). Fallback and
     // catalog writes are decided on the state the engine read; writes are queued, so a summary written in
     // the meantime (e.g. the model's) must never be superseded by such a decision. -1: unconditional.
     int64_t      expectedSummaryId = -1;
+    // App windows: the focus episode whose window text was summarized. Its focus rows (and the later rows of the
+    // same episode) link this version.
+    std::string  episodeId;
+    // False: a version of what one visit showed, not of the subject (an app whose title names only the app,
+    // such as "WhatsApp"): stored and linked to `episodeId`'s rows only; the subject's current summary is kept.
+    bool         makeCurrent = true;
 };
 
 struct SubjectStateWrite
@@ -319,6 +332,8 @@ struct ActivityItem
     std::wstring subjectDisplay, subjectLocator;
     int64_t      summaryId = 0;     // version linked to this row (0 = none yet)
     std::string  brief, detailed, method;
+    std::wstring subjectContext;    // apps: window-title context
+    int64_t      sourceModifiedMs = 0;  // the linked version's file last-write time (documents / images)
 };
 
 struct ContextSummaryRow
@@ -363,6 +378,8 @@ public:
     // The next three run inside the transaction of the job that causes them.
     virtual void OnClearAll(WriterContext&) {}
     virtual void OnPurge(WriterContext&) {}       // any purge: in-memory state about purged items must go
+    // A document was withheld (everything about it deleted): in-memory state and queued work about it must go.
+    virtual void OnWithhold(WriterContext&, const std::string& /*key*/) {}
     virtual void OnRollback(WriterContext&) {}    // a batch or a failed job was rolled back
 };
 
@@ -447,6 +464,21 @@ public:
     // Subject classification shared by the writer, the summary engine and the API.
     static SubjectRef SubjectForFile(const std::wstring& path, bool isDir);
     static SubjectRef SubjectForApp(const std::wstring& exePath, const std::wstring& aumid, const std::wstring& exeName);
+    // A window that shows a file: an app that shows documents or images (the catalog's content apps: Office, PDF
+    // readers, editors, image apps), or a title that names a document or image file. Such a window is summarized
+    // from its file when FocusTracker resolves it, and otherwise is never read and never a subject of its own -
+    // the file could be in an excluded folder or password protected. Pure.
+    static bool ShowsAFile(const std::wstring& exePath, const std::wstring& aumid, const std::wstring& exeName,
+                           const std::wstring& windowTitle);
+    // An app window that shows something its title names (a chat, a mail folder or message, a folder, a terminal
+    // session): its own subject, keyed "<app key>#<context>", with `context` = what it showed ("Chat with A and B").
+    // Empty when the title names only the app or nothing specific, for windows that show a file (ShowsAFile), and
+    // for browsers (pages are their own subjects) and Windows shell surfaces.
+    static SubjectRef SubjectForAppWindow(const std::wstring& exePath, const std::wstring& aumid, const std::wstring& exeName,
+                                          const std::wstring& windowTitle);
+    // Active seconds a focus episode needs before its window becomes its own subject (SubjectForAppWindow);
+    // shorter glances stay with the app.
+    static constexpr int kAppWindowMinActiveSecs = 10;
     static SubjectRef SubjectForPage(const std::wstring& url, const std::wstring& docId, const std::wstring& title, const std::wstring& host);
 
     bool GetSubject(const std::string& key, SubjectInfo& out);
@@ -464,14 +496,23 @@ public:
                                             int64_t beforeMs = 0, const std::string& beforeType = std::string(), int64_t beforeId = 0);
     // Summary rows by id (current or historical versions).
     std::vector<SubjectInfo> SummariesById(const std::vector<int64_t>& summaryIds);
+    // The subject's newest summary of captured text (a version with a content sketch: a page or an app window),
+    // current or not. False when it has none.
+    bool LatestContentSummary(int64_t subjectId, SubjectInfo& out);
 
     bool WriteSummary(const SummaryWrite& s);           // async; links activity rows and updates search
+    // Async: the focus rows of `episodeId` (of `subjectId`) link the existing version `summaryId` (an app window that
+    // showed again what an earlier visit's version describes).
+    bool LinkEpisodeSummary(const std::string& episodeId, int64_t subjectId, int64_t summaryId);
     bool WriteSubjectState(const SubjectStateWrite& s); // async
 
     bool FindContextSummary(const std::string& scope, const std::string& signature, ContextSummaryRow& out);
     bool GetContextSummaryById(int64_t id, ContextSummaryRow& out);
     std::vector<ContextSummaryRow> ListContextSummaries(int64_t startMs, int64_t endMs, const std::string& kind, int limit);
     bool HasContextSummary(const std::string& kind, const std::string& scope, int64_t startMs, int64_t endMs);
+    // The newest stored "window" summary of `scope` whose period is windowMs long (+-2 min) and ended within
+    // [endFromMs, endToMs].
+    bool FindRecentContextSummary(const std::string& scope, int64_t windowMs, int64_t endFromMs, int64_t endToMs, ContextSummaryRow& out);
     // Synchronous (the engine waits for it so API callers can read the row immediately). Returns the row id.
     int64_t WriteContextSummary(const ContextSummaryRow& row, DWORD timeoutMs = 10000);
 
@@ -489,6 +530,21 @@ public:
     bool Purge(const PurgeSpec& spec, int64_t& rowsDeleted, DWORD timeoutMs = 120000);
     // Generation that changes with every purge / clear: work started before may describe deleted data.
     uint64_t PurgeGeneration() const { return m_purgeGeneration.load(); }
+
+    // ---- withheld documents: never recorded ----
+    // Deletes everything recorded about the item (as Purge by entity key does) and keeps it out from now on:
+    // later records that name it are dropped before anything is written. Used for password-protected and
+    // encrypted documents. Focus rows whose window title names the document (FocusTracker did not match the window
+    // to the file) are deleted too, and such rows are not recorded again. Synchronous.
+    bool Withhold(const std::string& key, const std::string& reason, int64_t& rowsDeleted, DWORD timeoutMs = 30000);
+    bool IsWithheld(const std::string& key) const;      // any thread
+    // Whether a window title names a withheld document (by its name without the extension). Any thread.
+    bool IsWithheldTitle(const std::wstring& exeName, const std::wstring& windowTitle) const;
+    size_t WithheldCount() const;
+    // A document that must never be recorded, judged before recording without parsing it: an Office Open XML
+    // file stored as an OLE compound file is encrypted (a password to open, or rights management). Local,
+    // non-placeholder files only; results are cached per path, size and last-write time.
+    bool LooksProtected(const std::wstring& path);
 
     // ---- change feed ----
     int64_t CurrentChangeSeq() const { return m_committedSeq.load(); }
@@ -511,6 +567,7 @@ public:
         int64_t  changeSeq = 0, resetSeq = 0;
         int      rawRetentionDays = 30, summaryRetentionDays = 395;
         int64_t  subjects = 0, summaries = 0, contextSummaries = 0;
+        size_t   withheld = 0;      // documents kept out of the store (password-protected / encrypted)
     };
     Stats GetStats() const;
     // Counts subjects / summaries / context summaries (read connection).
@@ -534,8 +591,12 @@ private:
 
     bool OpenConnection(sqlite3** db, bool writer);
     bool CheckIntegrityOrQuarantine();
-    bool PrepareSchema();                                // create v6 or archive an older database
+    bool PrepareSchema();                                // create v7, migrate v6 in place, archive anything older
     bool CreateSchema();
+    bool MigrateV6();                                    // v6 -> v7: new columns and the withheld table
+    void LoadWithheld();
+    int64_t DoWithhold(WriterContext& w, const std::string& key, const std::string& reason);   // rows removed
+    int64_t ScrubWithheldTitles(WriterContext& w, const std::wstring& stem);                   // rows removed
     bool EvidenceExists(WriterContext& w, const ObservationEvidence& e);
     void PersistEvidence(WriterContext& w, const char* kind, int64_t rowId, int64_t eventMs, const ObservationEvidence& e);
     void PersistEpisode(WriterContext& w, const EpisodeRecord& r, int64_t rowId = 0);
@@ -552,7 +613,7 @@ private:
     bool EnqueueRecord(WriteJob job);
     void DoMaintenance(WriterContext& w);
     void DoClearAll(WriterContext& w);
-    int64_t DoPurge(WriterContext& w, const PurgeSpec& spec);
+    int64_t DoPurge(WriterContext& w, const PurgeSpec& spec, bool notifySinks = true);
 
     // ---- subject plumbing (writer thread; SummaryStore.cpp) ----
     // Inserts or refreshes the subject row; returns its id and the current summary id (0 = none).
@@ -564,6 +625,13 @@ private:
     void DeleteOrphanSubjects(WriterContext& w, int64_t olderThanMs);
     void PurgeSummaries(WriterContext& w, const PurgeSpec& spec);
     void SummaryMaintenance(WriterContext& w);
+    // Focus episode -> the version describing what that visit's window showed, for an app whose title names only
+    // the app. Written (or matched to an earlier visit's) before the episode's first row may be stored: every row
+    // of the episode takes it. Writer thread only; bounded; versions in it are never pruned.
+    struct EpisodeSummary { int64_t subjectId = 0, summaryId = 0, sinceMs = 0; };
+    std::unordered_map<std::string, EpisodeSummary> m_episodeSummaries;
+    void RememberEpisodeSummary(WriterContext& w, const std::string& episodeId, int64_t subjectId, int64_t summaryId);
+    int64_t EpisodeSummaryFor(WriterContext& w, const std::string& episodeId, int64_t subjectId);
 
     // What purges and clears deleted, so records reported LATER about that time or those items are not stored
     // again: Office MRU / Recent-items polls, held safe-saves, a focus session or presence interval that was
@@ -612,6 +680,12 @@ private:
     bool                     m_purgeDirty = false;    // writer-only; published with COMMIT
     std::mutex               m_seqMtx;
     std::condition_variable  m_seqCv;
+
+    std::unordered_set<std::string> m_withheld;  // SHA-256 of the keys of withheld documents (m_withheldMtx)
+    std::unordered_set<std::string> m_withheldNames;   // SHA-256 of their names without extension (m_withheldMtx)
+    mutable std::mutex       m_withheldMtx;
+    struct ProbeEntry { uint64_t size = 0, mtime = 0; bool protectedFile = false; };
+    std::unordered_map<std::wstring, ProbeEntry> m_probeCache;   // LooksProtected (m_withheldMtx)
 
     std::atomic<int>         m_rawRetentionDays{ 30 };
     std::atomic<int>         m_summaryRetentionDays{ 395 };

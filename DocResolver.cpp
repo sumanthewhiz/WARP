@@ -115,6 +115,11 @@ namespace DocResolver
         return Trim(out);
     }
 
+    std::vector<std::wstring> TitleSegments(const std::wstring& normalizedTitle)
+    {
+        return SplitSegments(normalizedTitle);
+    }
+
     bool IsDocumentApp(const std::wstring& exeNameLower)
     {
         for (const wchar_t* a : kDocFirstApps) if (exeNameLower == a) return true;

@@ -68,6 +68,13 @@ public:
     Status ReadPageText(HWND root, size_t maxChars, const std::atomic<bool>* cancel, std::wstring& text,
                         const std::wstring& pageHost = std::wstring(), std::string* detail = nullptr);
 
+    // What an application window shows (at most maxChars): the text of its largest on-screen document (the web view
+    // of a chat or mail app, an editor), else the names of its visible text elements, list items, cells and links
+    // in a bounded walk that skips menus, toolbars, navigation trees, offscreen and password elements and never
+    // reads what is typed in an edit box. `detail` (optional) is structural, never text. Never persisted by WARP.
+    Status ReadWindowText(HWND root, size_t maxChars, const std::atomic<bool>* cancel, std::wstring& text,
+                          std::string* detail = nullptr);
+
     void Forget(HWND root);
     void ForgetDeadWindows();
 

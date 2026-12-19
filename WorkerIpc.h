@@ -124,7 +124,7 @@ namespace WorkerIpc
         static const char* ResultName(Result r);
 
     private:
-        bool Launch(const LaunchOptions& o, bool lowIntegrity, bool uiLimits, std::string& error);
+        bool Launch(const LaunchOptions& o, bool lowIntegrity, bool uiLimits, std::string& error, DWORD handshakeMs = 20000);
         bool WriteAll(const std::string& bytes, DWORD timeoutMs, Result& result);
         void Kill();
         void CloseHandles();

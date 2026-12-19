@@ -114,6 +114,7 @@ namespace
     std::wstring MethodNote(const std::string& method)
     {
         if (method == "metadata") return L"From the name and type only";
+        if (method == "title") return L"From the window title";
         if (method == "extractive") return L"An excerpt: the model was not available";
         if (method == "mixed") return L"Partly written by the model";
         return std::wstring();
@@ -481,8 +482,19 @@ Document Overview(const WarpJson::Value& v, int64_t windowSecs, const Clock& clo
     Put(Add(d, Layout::Block, 2), Style::Meta, meta);
     if (status == "pending")
     {
-        Put(Add(d, Layout::Block, 6), Style::Note, L"The model is still writing this overview; it appears here when it is ready.");
+        Put(Add(d, Layout::Block, 6), Style::Note,
+            L"The model is writing this overview. Until it is ready, this one is assembled from the item summaries.");
         d.pending = true;
+    }
+    else if (c.get("stale").asBool(false))
+    {
+        // An overview written a little earlier for a period of the same length, shown while a newer one is written.
+        if (c.get("updating").asBool(false))
+        {
+            Put(Add(d, Layout::Block, 6), Style::Note, L"Updating with your latest activity; the newer overview appears here when it is ready.");
+            d.pending = true;
+        }
+        else Put(Add(d, Layout::Block, 6), Style::Note, L"Your latest activity is included at the next update.");
     }
     else if (c.get("pending_items").asInt64(0) > 0)
     {
@@ -763,6 +775,17 @@ Document Status(const WarpJson::Value& v, const Clock& clock)
             Row(d, L"Web pages", Style::Good, Count(w.get("pages").asInt64(0), L"page", L"pages") + L" recorded, " +
                 Count(w.get("page_texts").asInt64(0), L"page", L"pages") + L" read for summaries");
     }
+    {
+        const WarpJson::Value& a = cap.get("app_content");
+        if (a.isObject())
+        {
+            if (!a.get("enabled").asBool(false)) Row(d, L"App windows", Style::Value, L"Summarized from their titles only");
+            else if (!a.get("running").asBool(false)) Row(d, L"App windows", Style::Warning, L"Not read (window reading is not running)");
+            else
+                Row(d, L"App windows", Style::Good, L"Read after " + std::to_wstring(a.get("dwell_seconds").asInt64(15)) +
+                    L" s on a window; " + Count(a.get("reads").asInt64(0), L"window", L"windows") + L" read for summaries");
+        }
+    }
     if (v.get("presence").isObject()) Row(d, L"Presence", Style::Value, PresenceLabel(v.get("presence").get("state").asString()));
 
     // Summaries
@@ -790,6 +813,9 @@ Document Status(const WarpJson::Value& v, const Clock& clock)
         Row(d, L"Written", Style::Value,
             std::to_wstring(s.get("summarized").asInt64(0)) + L" by the model, " + std::to_wstring(s.get("catalog_hits").asInt64(0)) +
             L" from the app catalog, " + std::to_wstring(s.get("fallbacks").asInt64(0)) + L" from names or excerpts since WARP started");
+        if (s.get("reused").asInt64(0) > 0)
+            Row(d, L"Reused", Style::Value, Count(s.get("reused").asInt64(0), L"summary", L"summaries") +
+                L" of unchanged items used again without the model");
         Row(d, L"Overviews", Style::Value, Count(s.get("context_summaries").asInt64(0), L"written", L"written") + L" since WARP started");
         if (s.get("failures").asInt64(0) > 0)
             Row(d, L"Problems", Style::Warning, Count(s.get("failures").asInt64(0), L"failure", L"failures") +
@@ -814,6 +840,14 @@ Document Status(const WarpJson::Value& v, const Clock& clock)
         std::wstring how = sel == "auto-efficient" ? L", the most efficient core" : sel == "configured" ? L", chosen in settings" : L"";
         Row(d, L"Limit", Style::Good, L"WARP and its workers run on one core: core " + std::to_wstring(cpu.get("processor").asInt64(0)) +
             L" of " + std::to_wstring(cpu.get("system_processors").asInt64(0)) + how, 6);
+        if (cpu.get("balancing").asBool(false))
+        {
+            const int64_t moves = cpu.get("moves").asInt64(0);
+            Row(d, L"Balancing", Style::Value, moves <= 0
+                ? std::wstring(L"Moves to an idle core when other programs keep this one busy")
+                : L"Moved " + Count(moves, L"time", L"times") + L" off a core other programs kept busy" +
+                  (cpu.get("last_move_ms").asInt64(0) > 0 ? L"; last at " + TimeLabel(cpu.get("last_move_ms").asInt64(0), clock) : std::wstring()));
+        }
     }
     else Row(d, L"Limit", Style::Problem, L"The one-core limit could not be applied, so summarizing is off", 6);
 
@@ -828,6 +862,9 @@ Document Status(const WarpJson::Value& v, const Clock& clock)
             Count(st.get("context_summaries").asInt64(0), L"overview", L"overviews"), 6);
         Row(d, L"Database", Style::Value, Bytes(st.get("db_bytes").asInt64(0) + st.get("wal_bytes").asInt64(0)) + L"; activity kept " +
             std::to_wstring(st.get("raw_retention_days").asInt64(0)) + L" days, summaries " + std::to_wstring(st.get("summary_retention_days").asInt64(0)) + L" days");
+        if (st.get("withheld").asInt64(0) > 0)
+            Row(d, L"Withheld", Style::Value, Count(st.get("withheld").asInt64(0), L"protected document is", L"protected documents are") +
+                L" never recorded");
         if (st.get("write_errors").asInt64(0) > 0) Row(d, L"Write errors", Style::Problem, std::to_wstring(st.get("write_errors").asInt64(0)));
         if (!st.get("path").asString().empty()) Row(d, L"Location", Style::Secondary, W(st.get("path").asString()));
     }

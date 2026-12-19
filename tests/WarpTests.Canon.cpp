@@ -4,12 +4,16 @@
 #include "WarpTests.h"
 
 #include "AddressBarReader.h"
+#include "AppCatalog.h"
+#include "AppContentCapture.h"
+#include "AppContext.h"
 #include "DocResolver.h"
 #include "EntityKey.h"
 #include "FileCapture.h"
 #include "FocusTracker.h"
 #include "PrintMonitor.h"
 #include "UrlCanonicalizer.h"
+#include "WebCapture.h"
 #include "sqlite3.h"
 
 #include <shlobj.h>
@@ -28,6 +32,82 @@ namespace
     }
 
     bool Has(const std::wstring& s, const wchar_t* part) { return s.find(part) != std::wstring::npos; }
+
+    AppContext::Info Ctx(const std::wstring& title, const wchar_t* app, const wchar_t* exe, const wchar_t* category)
+    {
+        AppContext::AppNames n;
+        n.name = app;
+        n.exeName = exe;
+        n.category = category;
+        return AppContext::FromTitle(title, n);
+    }
+
+    // A real top-level window - a label, a list, an edit box and a password box - pumped by its own thread, as
+    // another application's window would be.
+    struct ContentWindow
+    {
+        HWND hwnd = nullptr;
+        DWORD threadId = 0;
+        std::thread thread;
+        ContentWindow()
+        {
+            HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            thread = std::thread([this, ready]
+            {
+                threadId = GetCurrentThreadId();
+                const HINSTANCE inst = GetModuleHandleW(nullptr);
+                WNDCLASSW wc{};
+                wc.lpfnWndProc = DefWindowProcW;
+                wc.hInstance = inst;
+                wc.lpszClassName = L"WarpTestContentWindow";
+                RegisterClassW(&wc);
+                hwnd = CreateWindowExW(0, wc.lpszClassName, L"Planning - Contoso Notes", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                       40, 40, 640, 360, nullptr, nullptr, inst, nullptr);
+                CreateWindowExW(0, L"STATIC", L"Quarterly planning notes for the Contoso launch", WS_CHILD | WS_VISIBLE,
+                                10, 10, 600, 24, hwnd, nullptr, inst, nullptr);
+                HWND list = CreateWindowExW(0, L"LISTBOX", nullptr, WS_CHILD | WS_VISIBLE | WS_BORDER, 10, 40, 600, 120, hwnd, nullptr, inst, nullptr);
+                SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)L"Agenda item one: review the marketing budget");
+                SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)L"Agenda item two: confirm the launch date with Priya");
+                CreateWindowExW(0, L"EDIT", L"typed-draft-text-7781", WS_CHILD | WS_VISIBLE | WS_BORDER, 10, 170, 600, 24,
+                                hwnd, nullptr, inst, nullptr);
+                CreateWindowExW(0, L"EDIT", L"hunter2-password-5521", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_PASSWORD, 10, 200, 600, 24,
+                                hwnd, nullptr, inst, nullptr);
+                SetEvent(ready);
+                MSG m;
+                while (GetMessageW(&m, nullptr, 0, 0) > 0)
+                {
+                    TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+                DestroyWindow(hwnd);
+                UnregisterClassW(wc.lpszClassName, inst);
+            });
+            WaitForSingleObject(ready, 10000);
+            CloseHandle(ready);
+        }
+        ~ContentWindow()
+        {
+            if (threadId) PostThreadMessageW(threadId, WM_QUIT, 0, 0);
+            if (thread.joinable()) thread.join();
+        }
+    };
+
+    // Reads a window's text the way AppContentCapture's thread does (its own MTA and reader).
+    AddressBarReader::Status ReadWindow(HWND hwnd, size_t maxChars, std::wstring& text, std::string& detail)
+    {
+        AddressBarReader::Status status = AddressBarReader::Status::Failed;
+        std::thread([&]
+        {
+            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            {
+                AddressBarReader reader;
+                if (reader.Init(500)) status = reader.ReadWindowText(hwnd, maxChars, nullptr, text, &detail);
+                else status = AddressBarReader::Status::Unavailable;
+            }
+            CoUninitialize();
+        }).join();
+        return status;
+    }
 }
 
 // ---------------------------------------------------------------- UrlCanon
@@ -362,4 +442,250 @@ TEST(Web, UrlHostIgnoresSchemeCasePortUserinfoAndWww)
     CHECK(AddressBarReader::UrlHost(L"").empty());
     CHECK(AddressBarReader::BareHost(L"WWW.Example.com") == L"example.com");
     CHECK(AddressBarReader::BareHost(L"wwwexample.com") == L"wwwexample.com");
+}
+
+// ---------------------------------------------------------------- AppContext
+TEST(AppContext, ChatTitlesNameTheConversationAndItsPeople)
+{
+    const wchar_t* teams = L"Microsoft Teams";
+    AppContext::Info c = Ctx(L"Chat | Arun Prasath Baskaran, Naveen Krishnan Ramasamy, Prashant Srivastava +3 | Microsoft Teams",
+                             teams, L"ms-teams.exe", L"communication");
+    CHECK_EQ(c.section, std::wstring(L"Chat"));
+    REQUIRE(c.people.size() == 3);
+    CHECK_EQ(c.people[2], std::wstring(L"Prashant Srivastava"));
+    CHECK_EQ(c.morePeople, 3);
+    CHECK_EQ(c.what, std::wstring(L"Chat with Arun Prasath Baskaran, Naveen Krishnan Ramasamy, Prashant Srivastava and 3 others"));
+    CHECK_EQ(c.key, std::wstring(L"chat | arun prasath baskaran, naveen krishnan ramasamy, prashant srivastava +3"));
+    // A named group chat keeps its own " - ": the app separated its name with " | ".
+    c = Ctx(L"Chat | [DOL] OASIS - AI Agents for the End-to-End MSRC Lifecycle | Microsoft Teams", teams, L"ms-teams.exe", L"communication");
+    CHECK(c.people.empty());
+    CHECK_EQ(c.topic, std::wstring(L"[DOL] OASIS - AI Agents for the End-to-End MSRC Lifecycle"));
+    CHECK_EQ(c.what, std::wstring(L"Chat \x201C[DOL] OASIS - AI Agents for the End-to-End MSRC Lifecycle\x201D"));
+    CHECK_EQ(Ctx(L"Activity | Aakash Varshney | Microsoft Teams", teams, L"ms-teams.exe", L"communication").what,
+             std::wstring(L"Activity: Aakash Varshney"));
+    CHECK_EQ(Ctx(L"Calls | Meghna Sharma | Microsoft Teams", teams, L"ms-teams.exe", L"communication").what,
+             std::wstring(L"Call with Meghna Sharma"));
+    CHECK_EQ(Ctx(L"Calendar | Calendar | Microsoft Teams", teams, L"ms-teams.exe", L"communication").what, std::wstring(L"Calendar"));
+    // The app alone (with an unread counter or a variant of its name) is no context.
+    CHECK(Ctx(L"Microsoft Teams", teams, L"ms-teams.exe", L"communication").empty());
+    CHECK(Ctx(L"(3) Microsoft Teams (work or school)", teams, L"ms-teams.exe", L"communication").empty());
+    CHECK(Ctx(L"Teams", teams, L"ms-teams.exe", L"communication").empty());
+    // One word without a section is more likely a channel than a person.
+    c = Ctx(L"General | Microsoft Teams", teams, L"ms-teams.exe", L"communication");
+    CHECK(c.people.empty());
+    CHECK_EQ(c.what, std::wstring(L"General"));
+    // People are only read from chat apps' titles.
+    CHECK(Ctx(L"Alice Smith, Bob Jones - Acme", L"Acme", L"acme.exe", L"").people.empty());
+    CHECK_EQ(AppContext::PeoplePhrase({ L"A", L"B" }, 0), std::wstring(L"A and B"));
+    CHECK_EQ(AppContext::PeoplePhrase({ L"A", L"B", L"C" }, 0), std::wstring(L"A, B and C"));
+    CHECK_EQ(AppContext::PeoplePhrase({ L"A" }, 1), std::wstring(L"A and 1 other"));
+}
+
+TEST(AppContext, MailAndFolderTitlesLoseAccountsAndAppChrome)
+{
+    const wchar_t* outlook = L"Outlook (classic)";
+    AppContext::Info c = Ctx(L"Inbox - Suman.Ghosh@contoso.com - Outlook", outlook, L"OUTLOOK.EXE", L"email");
+    CHECK_EQ(c.what, std::wstring(L"Mail folder \x201CInbox\x201D"));
+    CHECK(!Has(c.key, L"contoso.com"));                              // the account address is not what the window shows
+    c = Ctx(L"Re: Search. Find. Repeat. - Message (HTML)", outlook, L"OUTLOOK.EXE", L"email");
+    CHECK_EQ(c.section, std::wstring(L"Message"));
+    CHECK_EQ(c.what, std::wstring(L"Message \x201CRe: Search. Find. Repeat.\x201D"));
+    CHECK_EQ(Ctx(L"Project X - status update - Meeting", outlook, L"OUTLOOK.EXE", L"email").what,
+             std::wstring(L"Meeting \x201CProject X - status update\x201D"));
+    CHECK_EQ(Ctx(L"Calendar - someone@contoso.com - Outlook", outlook, L"OUTLOOK.EXE", L"email").what, std::wstring(L"Calendar"));
+    CHECK_EQ(Ctx(L"Inbox - Microsoft Outlook", outlook, L"OUTLOOK.EXE", L"email").what, std::wstring(L"Mail folder \x201CInbox\x201D"));
+    const wchar_t* explorer = L"File Explorer";
+    CHECK_EQ(Ctx(L"Solo Trip 1 - Mangalore Udupi - File Explorer", explorer, L"explorer.exe", L"file-management").what,
+             std::wstring(L"Folder \x201CSolo Trip 1 - Mangalore Udupi\x201D"));
+    CHECK(Ctx(L"Home - File Explorer", explorer, L"explorer.exe", L"file-management").empty());
+}
+
+TEST(AppContext, TitlesThatNameNothingBeyondTheAppHaveNoContext)
+{
+    CHECK(Ctx(L"untitled - Sublime Text", L"Sublime Text", L"sublime_text.exe", L"development").empty());
+    CHECK(Ctx(L"untitled \x2022 - Sublime Text", L"Sublime Text", L"sublime_text.exe", L"development").empty());   // unsaved mark
+    CHECK(Ctx(L"Sublime Text", L"Sublime Text", L"sublime_text.exe", L"development").empty());
+    CHECK(Ctx(L"Document1 - Word", L"Microsoft Word", L"WINWORD.EXE", L"office").empty());
+    CHECK(Ctx(L"*new 2 - Notepad++", L"Notepad++", L"notepad++.exe", L"development").empty());
+    CHECK(Ctx(L"", L"Calculator", L"CalculatorApp.exe", L"utility").empty());
+    CHECK(Ctx(L"Windows Terminal", L"Windows Terminal", L"WindowsTerminal.exe", L"terminal").empty());
+    CHECK(Ctx(L"Microsoft Teams (Not Responding)", L"Microsoft Teams", L"ms-teams.exe", L"communication").empty());
+    // A terminal running another program: the whole title is context (no separator next to the app's name).
+    CHECK_EQ(Ctx(L"WARP Codebase Explorations - GitHub Copilot", L"Windows Terminal", L"WindowsTerminal.exe", L"terminal").what,
+             std::wstring(L"WARP Codebase Explorations - GitHub Copilot"));
+    CHECK_EQ(Ctx(L"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", L"Windows Terminal", L"WindowsTerminal.exe",
+                 L"terminal").what, std::wstring(L"powershell.exe"));
+    // An app the catalog does not know is identified by its executable name.
+    CHECK_EQ(Ctx(L"Quarterly report draft - acme", L"acme", L"acme.exe", L"").what, std::wstring(L"Quarterly report draft"));
+    CHECK_EQ(Ctx(L"Quarterly report draft - Acme Editor", L"acme", L"acme.exe", L"").what,
+             std::wstring(L"Quarterly report draft - Acme Editor"));
+    // Long titles: a bounded phrase and key.
+    const AppContext::Info c = Ctx(std::wstring(300, L'x') + L" tail - Acme", L"Acme", L"acme.exe", L"");
+    CHECK(!c.empty());
+    CHECK(c.what.size() <= AppContext::kMaxChars);
+    CHECK(c.key.size() <= AppContext::kMaxChars);
+}
+
+// ---------------------------------------------------------------- Web: browser profiles
+TEST(Web, BrowserProfileNamesAreNotPartOfThePageTitle)
+{
+    // Edge names each profile in its window titles when there are several ("Page - Work - Microsoft Edge").
+    const std::string localState = R"({"profile":{"info_cache":{"Default":{"name":"Profile 1","shortcut_name":"Work"},)"
+                                   R"("Profile 1":{"name":"Profile 2","shortcut_name":"Personal"}}}})";
+    const std::vector<std::wstring> names = WebCapture::ProfileNamesFromLocalState(localState);
+    CHECK(std::find(names.begin(), names.end(), std::wstring(L"Work")) != names.end());
+    CHECK(std::find(names.begin(), names.end(), std::wstring(L"Personal")) != names.end());
+    // One profile: the browser does not name it, so nothing is ever stripped.
+    CHECK(WebCapture::ProfileNamesFromLocalState(R"({"profile":{"info_cache":{"Default":{"name":"Suman"}}}})").empty());
+    CHECK(WebCapture::ProfileNamesFromLocalState("not json").empty());
+    const std::wstring edge = WebCapture::NormalizeTitle(L"Meghalaya_Solo_Travel_Guide_26-31_Jan_2027.pdf and 1 more page - Work - Microsoft Edge",
+                                                         L"Microsoft Edge");
+    CHECK_EQ(edge, std::wstring(L"Meghalaya_Solo_Travel_Guide_26-31_Jan_2027.pdf - Work"));
+    CHECK_EQ(WebCapture::StripProfileName(edge, names), std::wstring(L"Meghalaya_Solo_Travel_Guide_26-31_Jan_2027.pdf"));
+    CHECK_EQ(WebCapture::StripProfileName(L"WhatsApp \x2013 Personal", names), std::wstring(L"WhatsApp"));
+    // Only the last segment, only a known profile name, only once.
+    CHECK_EQ(WebCapture::StripProfileName(L"Ideas - Work - Personal", names), std::wstring(L"Ideas - Work"));
+    CHECK_EQ(WebCapture::StripProfileName(L"Inbox - Gmail", names), std::wstring(L"Inbox - Gmail"));
+    CHECK_EQ(WebCapture::StripProfileName(L"Work", names), std::wstring(L"Work"));
+    CHECK_EQ(WebCapture::StripProfileName(L"Report - Work", {}), std::wstring(L"Report - Work"));
+}
+
+// ---------------------------------------------------------------- AppContent
+TEST(AppContent, OnlyAppWindowsThePersonStayedOnAreRead)
+{
+    std::vector<std::string> problems;
+    REQUIRE(AppCatalog::LoadEmbedded(problems));
+    FocusTracker::ActiveSession s;
+    s.exePath = L"C:\\Program Files\\WindowsApps\\MSTeams_25.1.0.0_arm64__8wekyb3d8bbwe\\ms-teams.exe";
+    s.exeName = L"ms-teams.exe";
+    s.windowTitle = L"Chat | Alice Smith | Microsoft Teams";
+    s.hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x1234));
+    s.episodeId = "focus:1";
+    s.activeSecsSoFar = s.episodeActiveSecs = 20;
+    AppContentCapture::Options o;
+    o.dwellSeconds = 15;
+    o.rereadSeconds = 300;
+    using D = AppContentCapture::Decision;
+    CHECK(AppContentCapture::Decide(s, o, false, 0, 0) == D::Read);
+    s.activeSecsSoFar = s.episodeActiveSecs = 9;
+    CHECK(AppContentCapture::Decide(s, o, false, 0, 0) == D::Wait);              // not long enough on it yet
+    // The session's own counters restart at every 30-second checkpoint: the episode's total decides.
+    s.activeSecsSoFar = 4;
+    s.episodeActiveSecs = 60;
+    CHECK(AppContentCapture::Decide(s, o, true, 60000, 20) == D::Wait);          // read a minute ago
+    CHECK(AppContentCapture::Decide(s, o, true, 301000, 20) == D::Read);         // five minutes later, still in use
+    CHECK(AppContentCapture::Decide(s, o, true, 301000, 55) == D::Wait);         // ...but not after being idle since
+    AppContentCapture::Options patient = o;
+    patient.dwellSeconds = 120;                                                  // a dwell longer than a checkpoint
+    CHECK(AppContentCapture::Decide(s, patient, false, 0, 0) == D::Wait);
+    s.episodeActiveSecs = 125;
+    CHECK(AppContentCapture::Decide(s, patient, false, 0, 0) == D::Read);
+    s.episodeActiveSecs = 60;
+    auto never = [&o](const FocusTracker::ActiveSession& x) { return AppContentCapture::Decide(x, o, false, 0, 0) == D::Never; };
+    FocusTracker::ActiveSession x = s;
+    x.redacted = true;                                                           // private or excluded
+    CHECK(never(x));
+    x = s;
+    x.docKey = "c:\\docs\\plan.docx";                                         // a document: summarized from its file
+    CHECK(never(x));
+    x = s;
+    x.exePath = L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+    x.exeName = L"msedge.exe";
+    CHECK(never(x));                                                             // pages are read by web capture
+    x = s;
+    x.exePath = L"C:\\Windows\\SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe";
+    x.exeName = L"SearchHost.exe";
+    CHECK(never(x));                                                             // Windows shell surface
+    x = s;
+    x.hwnd = nullptr;
+    CHECK(never(x));
+    // A window that shows a file is summarized from the file (when FocusTracker matched it) or not at all: it may be in
+    // an excluded folder or password protected.
+    x = s;
+    x.exePath = L"C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE";
+    x.exeName = L"WINWORD.EXE";
+    x.windowTitle = L"Offer Letter - Word";
+    CHECK(never(x));
+    x = s;
+    x.exePath = L"C:\\Tools\\Viewer\\viewer.exe";
+    x.exeName = L"viewer.exe";
+    x.windowTitle = L"salary review.pdf - Viewer";
+    CHECK(never(x));
+    x = s;
+    x.windowTitle = L"Budget 2027.xlsx | Microsoft Teams";                     // a file shown in Teams
+    CHECK(never(x));
+    x = s;
+    x.exePath = L"C:\\Windows\\explorer.exe";
+    x.exeName = L"explorer.exe";
+    x.windowClass = L"CabinetWClass";
+    x.windowTitle = L"Home - File Explorer";                                   // lists recent files from everywhere
+    CHECK(never(x));
+    // A mail address is not a file name.
+    x = s;
+    x.exePath = L"C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE";
+    x.exeName = L"OUTLOOK.EXE";
+    x.windowTitle = L"Inbox - alice@contoso.com - Outlook";
+    CHECK(AppContentCapture::Decide(x, o, false, 0, 0) == D::Read);
+    AppContentCapture::Options off = o;
+    off.enabled = false;                                                         // off, or capture paused
+    CHECK(AppContentCapture::Decide(s, off, false, 0, 0) == D::Never);
+}
+
+TEST(AppContent, ReadsWhatAWindowShowsButNeverPasswordsOrTypedText)
+{
+    ContentWindow w;
+    REQUIRE(w.hwnd && IsWindow(w.hwnd));
+    std::wstring text;
+    std::string detail;
+    const AddressBarReader::Status status = ReadWindow(w.hwnd, 6000, text, detail);
+    // Structure only in the log, as WARP does.
+    std::printf("    read %zu characters [%s]\n", text.size(), detail.c_str());
+    CHECK(status == AddressBarReader::Status::Ok);
+    CHECK(Has(text, L"Quarterly planning notes for the Contoso launch"));
+    CHECK(Has(text, L"confirm the launch date with Priya"));
+    CHECK(!Has(text, L"typed-draft-text-7781"));                                 // what is typed in an edit box
+    CHECK(!Has(text, L"hunter2-password-5521"));                                 // a password box
+    std::wstring bounded;
+    ReadWindow(w.hwnd, 30, bounded, detail);
+    CHECK(bounded.size() <= 30);
+    std::wstring none;
+    CHECK(ReadWindow(nullptr, 6000, none, detail) == AddressBarReader::Status::NoWindow);
+    CHECK(none.empty());
+}
+
+TEST(AppContent, ReadsARealAppWindow)
+{
+    // Opt-in (it needs an app on the desktop): WARP_TEST_APP_WINDOW = hex HWND of a top-level window (a chat, a mail
+    // client, File Explorer, a terminal); WARP_TEST_APP_EXPECT = a phrase it shows. Only counts and the reader's
+    // structural detail are printed, never the window's text.
+    wchar_t env[64] = {}, expect[512] = {};
+    if (!GetEnvironmentVariableW(L"WARP_TEST_APP_WINDOW", env, 64))
+        wt::Skip("set WARP_TEST_APP_WINDOW to an app window handle (hex) to run");
+    GetEnvironmentVariableW(L"WARP_TEST_APP_EXPECT", expect, 512);
+    const HWND root = reinterpret_cast<HWND>(static_cast<uintptr_t>(wcstoull(env, nullptr, 16)));
+    REQUIRE(IsWindow(root));
+    std::wstring text;
+    std::string detail;
+    const ULONGLONG t0 = GetTickCount64();
+    const AddressBarReader::Status status = ReadWindow(root, 6000, text, detail);
+    size_t lines = 0, longLines = 0, words = 0;
+    size_t start = 0;
+    while (start <= text.size() && !text.empty())
+    {
+        size_t end = text.find(L'\n', start);
+        if (end == std::wstring::npos) end = text.size();
+        const std::wstring line = text.substr(start, end - start);
+        ++lines;
+        size_t w = 0;
+        bool in = false;
+        for (wchar_t c : line) { if (iswspace(c)) in = false; else if (!in) { in = true; ++w; } }
+        words += w;
+        if (w >= 6) ++longLines;
+        start = end + 1;
+    }
+    std::printf("    status %d, %zu characters, %zu lines (%zu with 6+ words), %zu words, %llu ms [%s]\n", (int)status, text.size(), lines,
+                longLines, words, GetTickCount64() - t0, detail.c_str());
+    CHECK(status == AddressBarReader::Status::Ok);
+    CHECK(text.size() <= 6000);
+    if (expect[0]) CHECK(text.find(expect) != std::wstring::npos);
 }

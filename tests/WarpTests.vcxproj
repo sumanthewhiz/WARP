@@ -129,6 +129,9 @@
     <ClCompile Include="..\SummaryStore.cpp" />
     <ClCompile Include="..\SystemProcessClassifier.cpp" />
     <ClCompile Include="..\UiViews.cpp" />
+    <ClCompile Include="..\AppContentCapture.cpp" />
+    <ClCompile Include="..\AppContext.cpp" />
+    <ClCompile Include="..\ContentSketch.cpp" />
     <ClCompile Include="..\UrlCanonicalizer.cpp" />
     <ClCompile Include="..\UsnJournalReader.cpp" />
     <ClCompile Include="..\WebCapture.cpp" />

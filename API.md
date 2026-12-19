@@ -167,9 +167,10 @@ A subject is one thing the user used. Activity rows link to it, and it carries t
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `key` | string | Stable identity. Documents and images: the lowercased canonical path (`c:\users\me\docs\plan.docx`). Apps: the executable's path key, or `aumid:<aumid>` for packaged apps. Web: a document identity (`gdoc:...`, `yt:...`, `gh:...`) or the canonical URL |
-| `kind` | string | `document`, `image`, `app` or `web` |
-| `display` | string | Display name: file name, app name or page title |
+| `key` | string | Stable identity. Documents and images: the lowercased canonical path (`c:\users\me\docs\plan.docx`). Apps: the executable's path key, or `aumid:<aumid>` for packaged apps; an app **window** that showed something its title names (a chat, a mail folder or message, a folder, a terminal session): `<app key>#<what the title names, lowercased>`. Web: a document identity (`gdoc:...`, `yt:...`, `gh:...`) or the canonical URL |
+| `kind` | string | `document`, `image`, `app` or `web` (app windows are `app`) |
+| `display` | string | Display name: file name, app name, page title, or for an app window what it showed and the app ("Chat with Alice Smith and Bob Jones — Microsoft Teams") |
+| `context` | string | App windows only: what the window showed, from its title ("Chat with Alice Smith and Bob Jones", "Mail folder “Inbox”", "Folder “Solo Trips”"); absent for the app itself |
 | `locator` | string | Full path, executable path or URL (when there is one) |
 | `host` | string | Web pages: the site |
 | `first_seen_ms`, `last_seen_ms` | integer | First and latest qualifying use |
@@ -180,24 +181,40 @@ A subject is one thing the user used. Activity rows link to it, and it carries t
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | integer | Summary version; a changed document gets a new version, older activity keeps the version that described it then |
+| `id` | integer | Summary version; a changed item gets a new version, older activity keeps the version that described it then |
 | `brief` | string | One line, at most 160 characters |
 | `detailed` | string | Two or three sentences, at most 600 characters |
-| `method` | string | `model` (written by Qwen3.5 from the content), `catalog` (shipped app summary), `extractive` (title and leading sentences of the content), `metadata` (name, type, size or site only) |
-| `source` | string | Where the input came from: `ifilter`, `ooxml`, `plaintext`, `wic` (image), `uia` (page text), `title` (page title only), `catalog`, `version_info` (app version resource), `metadata` |
+| `method` | string | `model` (written by Qwen3.5 from the content - for an app window, from what it showed), `title` (an app window, from what its title names: "Chat with Alice Smith in Microsoft Teams"), `catalog` (shipped app summary, for an app whose window names nothing more), `extractive` (title and leading sentences of the content), `metadata` (name, type, size or site only) |
+| `source` | string | Where the input came from: `ifilter`, `ooxml`, `plaintext`, `wic` (image), `uia` (page or app-window text), `title` (page or window title only), `catalog`, `version_info` (app version resource), `metadata` |
 | `model` | string | `qwen3.5-2b` or `qwen3.5-0.8b` when `method` is `model` |
-| `truncated_input` | boolean | Only the first part of the content was summarized (`MaxDocumentChars`) |
+| `truncated_input` | boolean | Only part of the content was summarized (`MaxDocumentChars`) |
+| `modified_ms` | integer | Documents and images: the file's last-write time (UTC ms) of the version summarized. While a file keeps it (and its size), WARP never reads it again |
 | `generated_ms` | integer | When the summary was written |
 
 A subject's `summary` is `null` until its first summary exists. Every subject eventually gets one:
-when content cannot be read or the model cannot run, a deterministic `extractive` or `metadata`
-summary is written and `state_detail` says why.
+when content cannot be read or the model cannot run, a deterministic `extractive`, `title` or
+`metadata` summary is written and `state_detail` says why.
+
+Two rules keep summaries honest about time:
+
+- **Unchanged items keep their summary.** A document or image with the same size and last-write time,
+  a page or app window whose text is the same content (WARP compares a sketch that ignores counters,
+  clocks and small edits) is not summarized again. A page or window whose content changed is
+  summarized again at most every 30 (pages) or 10 (app windows) minutes.
+- **A visit can have its own version.** What the window of an app whose title names only the app
+  (WhatsApp) showed is linked to that visit's activity rows (`QueryActivity`) and used by context
+  summaries of the period, while the app's own summary (`GetSubjectSummaries`, `SearchActivity`) stays
+  what the app is.
+
+Password-protected and encrypted documents are never recorded: no subject, no activity, no summary.
 
 ### Context summaries
 
-A context summary describes a period: `brief` (one or two sentences) and `detailed` (three to six
-sentences), written by the model from the item summaries of the most significant items used in the
-period - or, until the model has written it, assembled deterministically from them. `method` is
+A context summary describes a period: `detailed` (three to six sentences), written by the model from
+the 2-3 sentence summaries of the most significant items used in the period, and `brief` (one or two
+sentences) condensed from that detailed text - or, until the model has written them, assembled
+deterministically from the item summaries (the brief says what the main items are about, not just
+their names). `method` is
 `model`, `extractive` or `mixed` (one of the two texts from the model). Model-written summaries and
 the **hourly digests** WARP writes for every local clock hour are stored and listed by
 `ListContextSummaries`.
@@ -213,7 +230,7 @@ Liveness. Needs no scope and answers even when the store is closed.
 ```
 
 ```json
-{"api_version": 3, "ok": true, "pong": true, "now": 1797495270, "version": "7.0.0", "store_open": true}
+{"api_version": 3, "ok": true, "pong": true, "now": 1797495270, "version": "7.1.0", "store_open": true}
 ```
 
 ### GetStatus
@@ -228,10 +245,10 @@ Health and statistics. Needs no scope. Fields marked † are included only for W
 | --- | --- |
 | `version`, `pid`, `session_id`, `started_utc`, `uptime_secs` | The running instance |
 | `paused`, `paused_until`, `consent_acknowledged` | Capture state (`paused_until` is UTC seconds; a very large value means "until resumed") |
-| `store` | `open`, `path`†, `schema_version` (6), `integrity`, `db_bytes`, `wal_bytes`, `queue_depth`, `enqueued`, `dropped`, `written`, `batches`, `write_errors`, `last_commit_utc`, `change_seq`, `reset_seq`, `raw_retention_days`, `summary_retention_days`, `subjects`, `summaries`, `context_summaries` |
-| `summaries` | `enabled`, `running`, `paused`, `blocked_on_battery`, `model_state` (`unavailable`, `idle`, `loading`, `ready`, `running`), `model`, `unavailable_reason`, `model_file`†, `projector_file`†, `current_job`†, `last_error`†, `queued`, `queued_fresh`, `queued_backlog`, `queued_context`, `summarized`, `fallbacks`, `failures`, `context_summaries`, `catalog_hits`, `skipped`, `last_summary_ms`, `last_model_seconds`, `app_catalog_entries`, `workers` {`inference_pid`, `inference_integrity`, `inference_peak_commit_bytes`, `content_pid`, `content_integrity`} |
-| `cpu` | The single-processor limit as it is in force now: `limited`, `processor`, `group`, `affinity_mask` (hex string), `efficiency_class`, `heterogeneous`, `system_processors`, `selection` (`auto-efficient`: the most efficient core of a hybrid processor, `auto`, `configured`: the `CpuCore` setting, `fallback`: no CPU-set information) |
-| `capture` | `files` {`enabled`, `etw_running`, `usn_running`, `recent_running`, `mru_running`, `emitted`, `filtered`, `queue_dropped`, `etw_events_lost`, `etw_buffers_lost`, `last_event_ms`, `session`, `last_error`†}, `launches` {...}, `web` {`enabled`, `running`, `uia_available`, `pages`, `private_dropped`, `excluded_dropped`, `uia_requests`, `uia_timeouts`, `uia_failures`, `page_texts`, `page_text_failures`, `last_event_ms`}, `focus_enabled` |
+| `store` | `open`, `path`†, `schema_version` (7), `integrity`, `db_bytes`, `wal_bytes`, `queue_depth`, `enqueued`, `dropped`, `written`, `batches`, `write_errors`, `last_commit_utc`, `change_seq`, `reset_seq`, `raw_retention_days`, `summary_retention_days`, `subjects`, `summaries`, `context_summaries`, `withheld` (protected documents kept out of the store) |
+| `summaries` | `enabled`, `running`, `paused`, `blocked_on_battery`, `model_state` (`unavailable`, `idle`, `loading`, `ready`, `running`), `model`, `unavailable_reason`, `model_file`†, `projector_file`†, `current_job`†, `last_error`†, `queued`, `queued_fresh`, `queued_backlog`, `queued_context`, `summarized`, `fallbacks`, `failures`, `context_summaries`, `catalog_hits`, `skipped`, `reused` (unchanged items used again without the model), `withheld` (protected documents found since start), `last_summary_ms`, `last_model_seconds`, `app_catalog_entries`, `workers` {`inference_pid`, `inference_integrity`, `inference_peak_commit_bytes`, `content_pid`, `content_integrity`} |
+| `cpu` | The single-processor limit as it is in force now: `limited`, `processor` (now), `started_on`, `group`, `affinity_mask` (hex string), `efficiency_class`, `heterogeneous`, `system_processors`, `selection` (`auto-efficient`: the most efficient core of a hybrid processor, `auto`, `configured`: the `CpuCore` setting, `fallback`: no CPU-set information), `balancing` (WARP moves off a processor other programs keep busy), `moves`, `last_move_ms`, `other_work_share` (percent of WARP's processor other programs used in the last sample) |
+| `capture` | `files` {`enabled`, `etw_running`, `usn_running`, `recent_running`, `mru_running`, `emitted`, `filtered`, `queue_dropped`, `etw_events_lost`, `etw_buffers_lost`, `last_event_ms`, `session`, `last_error`†}, `launches` {...}, `web` {`enabled`, `running`, `uia_available`, `pages`, `private_dropped`, `excluded_dropped`, `uia_requests`, `uia_timeouts`, `uia_failures`, `page_texts`, `page_text_failures`, `last_event_ms`}, `app_content` {`enabled`, `running`, `dwell_seconds`, `reads`, `failures`, `last_read_ms`}, `focus_enabled` |
 | `presence` | `state` (`active`, `passive`, `away`, `locked`, `asleep`), `since`, `ms_since_input`, `fullscreen`, `locked`, `on_battery`, `media_playing`†, `mic_in_use`†, `camera_in_use`† |
 | `api` | `requests`, `errors`, `rejected`, `busy`, `active_connections`, `pipe`, `pipe_owned` |
 | `log` | `warnings`, `errors`, `path`†, `recent_problems`† |
@@ -289,8 +306,8 @@ file noise, momentary app flashes and private browsing never are. Activity scope
 | `app` | Process that acted (files), launched app, browser, or focused app |
 | `title`, `path` | Window or page title; file path, executable path or URL |
 | `active_secs` | Focus sessions: seconds with user input |
-| `subject` | `key`, `kind`, `display`, `state`, `locator` |
-| `summary` | `id`, `brief`, `detailed` (if requested), `method` - or `null` while pending |
+| `subject` | `key`, `kind`, `display`, `state`, `context` (app windows), `locator` |
+| `summary` | `id`, `brief`, `detailed` (if requested), `method`, `modified_ms` (documents and images) - or `null` while pending. The version that described the item at that time: for an app whose title names only the app, what the window showed during that visit |
 
 Pass `next_cursor` back as `cursor` (with the same window) for the next page; it is `null` on the
 last page.
@@ -376,7 +393,8 @@ What the user was doing in a period. Activity scope.
     "status": "ready", "cached": false, "start_ms": 1797491670000, "end_ms": 1797495270000, "scope": "all",
     "brief": "Reviewed the Q3 cold brew marketing budget and researched the cold brew market.",
     "detailed": "The user spent most of the hour on the Q3 Marketing Budget Review in Word, which splits $1.2 million across social media, tastings and billboards. Alongside it they read a market-size article about cold brew in Edge and kept Teams open for a short call.",
-    "method": "model", "model": "qwen3.5-2b", "id": 31, "generated_ms": 1797495300000, "signature": "9b1c0e5d4f3a2e1b0c9d8e7f6a5b4c3d",
+    "method": "model", "stale": false, "updating": false, "model": "qwen3.5-2b", "id": 31, "generated_ms": 1797495300000,
+    "signature": "9b1c0e5d4f3a2e1b0c9d8e7f6a5b4c3d",
     "item_count": 3, "pending_items": 0,
     "items": [
       {"key": "c:\\users\\me\\documents\\q3 marketing budget review.docx", "kind": "document", "display": "Q3 Marketing Budget Review.docx",
@@ -389,7 +407,7 @@ What the user was doing in a period. Activity scope.
 
 | `status` | Meaning |
 | --- | --- |
-| `ready` | `brief` and `detailed` are final - stored (`cached: true`) or just written |
+| `ready` | `brief` and `detailed` are final - stored (`cached: true`) or just written - or, with `stale: true`, the summary written a little earlier for a period of the same length, returned while a newer one is written (`updating: true`) |
 | `pending` | The model is still writing them; `brief` and `detailed` hold a deterministic summary of the same items meanwhile. Ask again later (or pass `wait_ms`) |
 | `empty` | Nothing significant was used in the period |
 | `paused` | Capture is paused (also when it was paused while the model was writing this summary); the deterministic summary is returned |
@@ -397,13 +415,24 @@ What the user was doing in a period. Activity scope.
 
 How it works: WARP ranks the items used in the period by engagement, keeps the most significant
 ones (at least one of each kind present first, then the rest - up to 20 for the brief summary, 10
-for the detailed one), and leaves out momentary app switches and Windows shell surfaces. The exact
-inputs form the `signature`; if a stored summary has the same scope and signature it is returned
-at once. Otherwise the request is queued ahead of all other summary work. WARP also refreshes the
-summary of the last hour in the background every `ContextRefreshMinutes` (default 15), so while
-little has changed since, a request for the last hour finds it stored. `pending_items` counts
-selected items whose own summary is still being written; a context summary written meanwhile uses
-their names.
+for the detailed one), and leaves out momentary app switches, Windows shell surfaces, a browser whose
+pages are listed and a bare document app whose documents are. Each item contributes the summary
+version that described it in the period. The items and their versions form the `signature`; if a
+stored summary has the same scope and signature it is returned at once. Otherwise the request is
+queued ahead of all other summary work - and while it is written, the summary written in the last
+quarter of the period's length (3 minutes to 2 hours) for a period of the same length is returned
+with `stale: true` (and `updating: true` while the newer one is being written; pass `wait_ms` to wait
+for it). A period that ends now is rewritten at most every 10 minutes per period length, so polling never
+churns; an earlier period always gets an overview of its own. WARP also
+refreshes the summary of the last hour in the background every `ContextRefreshMinutes` (default 15).
+`pending_items` counts selected items whose own summary is still being written; a context summary
+written meanwhile uses their names.
+
+| Item field | Description |
+| --- | --- |
+| `key`, `kind`, `display`, `context` | The subject (see [Subjects](#subjects)) |
+| `active_secs`, `opens`, `edits`, `visits`, `launches`, `last_ms`, `app` | Its use in the period |
+| `summary_status`, `brief` | `ready` with the one-line summary used, or `pending` |
 
 ### ListContextSummaries
 
@@ -606,7 +635,8 @@ cancelled). The response has `paused` and `paused_until`; if policy controls the
 
 1. Call `GetContextSummary` with `window_secs` of the period to show; render `brief`, and the
    `detailed` text and `items` on demand.
-2. If `status` is `pending`, show the text you got and ask again a little later.
+2. If `status` is `pending`, or `updating` is true, show the text you got and ask again a little
+   later (or with `wait_ms`); `stale: true` text is the model's, written a few minutes earlier.
 3. Use `WaitForChanges` to refresh when something changes instead of polling.
 4. Use `ListContextSummaries` with `kind: "hourly"` for a day view.
 
@@ -619,6 +649,9 @@ cancelled). The response has `paused` and `paused_until`; if policy controls the
 - Do not store summaries longer than you need them; WARP deletes them when the user purges history
   or retention expires, and `reset_seq` tells you when everything was cleared.
 - Ignore response fields you do not know.
+- App windows are subjects of kind `app` too: group or label them with `context` and `display`
+  ("Chat with Alice Smith — Microsoft Teams"), and use the summary of the activity row
+  (`QueryActivity`) when you show a particular visit.
 
 ## Client examples
 

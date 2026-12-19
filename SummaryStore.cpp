@@ -2,11 +2,16 @@
 #include "framework.h"
 #include "ActivityStore.h"
 #include "AppCatalog.h"
+#include "AppContext.h"
 #include "ContentExtract.h"
+#include "DocResolver.h"
 #include "EntityKey.h"
 #include "Json.h"
 #include "Logger.h"
+#include "WebCapture.h"
 #include "sqlite3.h"
+
+#include <bcrypt.h>
 
 #include <algorithm>
 #include <map>
@@ -55,7 +60,7 @@ namespace
     const char* const kSubjectCols =
         "s.id, s.key, s.kind, s.display, s.locator, s.host, s.aumid, s.first_ms, s.last_ms, s.state, s.state_detail, s.attempts, "
         "s.next_attempt_ms, s.fingerprint, s.change_seq, m.id, m.brief, m.detailed, m.method, m.source, m.model, m.content_hash, "
-        "m.created_ms, m.trigger_ms, COALESCE(m.truncated, 0) ";
+        "m.created_ms, m.trigger_ms, COALESCE(m.truncated, 0), s.context, COALESCE(m.source_modified_ms, 0), m.content_sketch ";
 
     SubjectInfo ReadSubject(sqlite3_stmt* st, int c = 0)
     {
@@ -85,6 +90,9 @@ namespace
         s.summaryCreatedMs = sqlite3_column_int64(st, c + 22);
         s.summaryTriggerMs = sqlite3_column_int64(st, c + 23);
         s.truncated = sqlite3_column_int(st, c + 24) != 0;
+        s.context = ColW(st, c + 25);
+        s.sourceModifiedMs = sqlite3_column_int64(st, c + 26);
+        s.contentSketch = ColU(st, c + 27);
         return s;
     }
 
@@ -126,6 +134,68 @@ namespace
         return WarpJson::WideToUtf8(out);
     }
 
+    std::string Sha256Hex(const std::string& input)
+    {
+        static const BCRYPT_ALG_HANDLE alg = []
+        {
+            BCRYPT_ALG_HANDLE h = nullptr;
+            return BCryptOpenAlgorithmProvider(&h, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 ? h : nullptr;
+        }();
+        unsigned char digest[32] = {};
+        if (!alg || BCryptHash(alg, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(input.data())), (ULONG)input.size(),
+                               digest, sizeof(digest)) < 0)
+            throw std::runtime_error("cannot hash a withheld key");
+        static const char hex[] = "0123456789abcdef";
+        std::string out;
+        out.reserve(64);
+        for (unsigned char b : digest) { out.push_back(hex[b >> 4]); out.push_back(hex[b & 15]); }
+        return out;
+    }
+
+    // Withheld items are kept as SHA-256 hashes of their keys: the store never holds a protected document's name.
+    std::string WithheldId(const std::string& key) { return Sha256Hex("withheld:" + key); }
+    // ...and of their names without the extension (lowercase), to recognize a window title that names one.
+    std::string WithheldNameId(const std::wstring& stem) { return Sha256Hex("withheld-name:" + W2U(stem)); }
+
+    // "Offer Letter.docx" -> "offer letter"; "Offer Letter" -> "offer letter" (lowercase).
+    std::wstring DocStem(const std::wstring& name)
+    {
+        std::wstring s = Lower(name);
+        const size_t dot = s.find_last_of(L'.');
+        if (dot != std::wstring::npos && dot > 0 && s.size() - dot >= 2 && s.size() - dot <= 6)
+        {
+            bool ext = true;
+            for (size_t i = dot + 1; i < s.size(); ++i) if (!iswalnum(s[i])) ext = false;
+            if (ext) s.erase(dot);
+        }
+        return s;
+    }
+
+    // The document names a window title carries: the app's document grammar (Office, editors, viewers) and any
+    // part that is a document or image file name. Mail and web addresses are not file names.
+    std::vector<std::wstring> TitleDocNames(const std::wstring& exeName, const std::wstring& windowTitle)
+    {
+        std::vector<std::wstring> names;
+        const std::wstring title = DocResolver::NormalizeTitle(windowTitle);
+        if (title.empty()) return names;
+        const std::wstring doc = DocResolver::DocNameFromTitle(Lower(EntityKey::BaseName(exeName)), title);
+        if (!doc.empty()) names.push_back(doc);
+        for (const std::wstring& part : DocResolver::TitleSegments(title))
+            if (part != doc && part.find(L'@') == std::wstring::npos && part.find(L"://") == std::wstring::npos &&
+                ContentExtract::ClassifyPath(part) != ContentExtract::Kind::None)
+                names.push_back(part);
+        return names;
+    }
+
+    // Whether the title names the document `stem` (lowercase, without extension): "Offer Letter.docx - Word",
+    // "Offer Letter - Word" (Office hides known extensions), "offer letter.docx | Microsoft Teams".
+    bool TitleNames(const std::wstring& exeName, const std::wstring& windowTitle, const std::wstring& stem)
+    {
+        for (const std::wstring& name : TitleDocNames(exeName, windowTitle))
+            if (DocStem(name) == stem || Lower(name) == stem) return true;
+        return false;
+    }
+
     const char* const kKindBitSql =
         "(CASE s.kind WHEN 'document' THEN 1 WHEN 'image' THEN 2 WHEN 'app' THEN 4 WHEN 'web' THEN 8 ELSE 0 END)";
 }
@@ -162,6 +232,43 @@ SubjectRef ActivityStore::SubjectForApp(const std::wstring& exePath, const std::
         if (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0) name.resize(name.size() - 4);
         s.display = name.empty() ? aumid : name;
     }
+    return s;
+}
+
+bool ActivityStore::ShowsAFile(const std::wstring& exePath, const std::wstring& aumid, const std::wstring& exeName,
+                               const std::wstring& windowTitle)
+{
+    if (const AppCatalog::Entry* e = AppCatalog::Find(exePath.empty() ? exeName : exePath, aumid))
+        if (e->role == "content") return true;
+    if (DocResolver::IsDocumentApp(Lower(exeName.empty() ? EntityKey::BaseName(exePath) : exeName))) return true;
+    // Any other app: a part of its title that is a document or image file name ("Budget.xlsx | Microsoft Teams").
+    // Mail addresses and web addresses end like file names but are not files.
+    for (const std::wstring& part : DocResolver::TitleSegments(DocResolver::NormalizeTitle(windowTitle)))
+        if (part.find(L'@') == std::wstring::npos && part.find(L"://") == std::wstring::npos &&
+            ContentExtract::ClassifyPath(part) != ContentExtract::Kind::None)
+            return true;
+    return false;
+}
+
+SubjectRef ActivityStore::SubjectForAppWindow(const std::wstring& exePath, const std::wstring& aumid, const std::wstring& exeName,
+                                              const std::wstring& windowTitle)
+{
+    SubjectRef app = SubjectForApp(exePath, aumid, exeName);
+    if (app.kind.empty() || windowTitle.empty()) return SubjectRef();
+    const AppCatalog::Entry* e = AppCatalog::Find(exePath.empty() ? exeName : exePath, aumid);
+    if (e && (e->role == "browser" || e->role == "system")) return SubjectRef();
+    if (!e && !exePath.empty() && WebCapture::IsBrowserProcess(exePath)) return SubjectRef();
+    if (ShowsAFile(exePath, aumid, exeName, windowTitle)) return SubjectRef();
+    AppContext::AppNames names;
+    names.name = app.display;
+    names.exeName = exeName.empty() ? EntityKey::BaseName(exePath) : exeName;
+    if (e) names.category = WarpJson::Utf8ToWide(e->category);
+    const AppContext::Info info = AppContext::FromTitle(windowTitle, names);
+    if (info.empty()) return SubjectRef();
+    SubjectRef s = std::move(app);
+    s.key += "#" + W2U(info.key);
+    s.context = info.what;
+    s.display = info.what + L" \u2014 " + s.display;
     return s;
 }
 
@@ -203,13 +310,13 @@ int64_t ActivityStore::UpsertSubject(WriterContext& w, const SubjectRef& s, int6
     std::wstring display = s.display.empty() ? (s.locator.empty() ? WarpJson::Utf8ToWide(s.key) : s.locator) : s.display;
     if (display.size() > 512) display.resize(512);
     sqlite3_stmt* st = w.Stmt(
-        "INSERT INTO subject (key, kind, display, locator, host, aumid, first_ms, last_ms, state, change_seq) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 'pending', ?8) "
+        "INSERT INTO subject (key, kind, display, locator, host, aumid, first_ms, last_ms, state, change_seq, context) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 'pending', ?8, ?10) "
         "ON CONFLICT(key) DO UPDATE SET "
         "display = CASE WHEN ?9 <> '' THEN excluded.display ELSE subject.display END, "
         "locator = COALESCE(excluded.locator, subject.locator), host = COALESCE(excluded.host, subject.host), "
         "aumid = COALESCE(excluded.aumid, subject.aumid), last_ms = MAX(subject.last_ms, excluded.last_ms), "
-        "first_ms = MIN(subject.first_ms, excluded.first_ms) "
+        "first_ms = MIN(subject.first_ms, excluded.first_ms), context = COALESCE(excluded.context, subject.context) "
         "RETURNING id, COALESCE(current_summary_id, 0), state, change_seq, display;");
     if (!st) throw std::runtime_error(sqlite3_errmsg(w.db));
     BindText(st, 1, s.key);
@@ -222,6 +329,7 @@ int64_t ActivityStore::UpsertSubject(WriterContext& w, const SubjectRef& s, int6
     sqlite3_bind_int64(st, 8, seq);
     const std::string given = W2U(s.display);
     sqlite3_bind_text(st, 9, given.c_str(), (int)given.size(), SQLITE_TRANSIENT);
+    BindTextW(st, 10, s.context);
     if (sqlite3_step(st) != SQLITE_ROW) throw std::runtime_error(sqlite3_errmsg(w.db));
     const int64_t id = sqlite3_column_int64(st, 0);
     summaryId = sqlite3_column_int64(st, 1);
@@ -235,6 +343,186 @@ int64_t ActivityStore::UpsertSubject(WriterContext& w, const SubjectRef& s, int6
         if (f) { sqlite3_bind_int64(f, 1, id); BindText(f, 2, shown); Step(w.db, f); }
     }
     return id;
+}
+
+// =====================================================================
+// Withheld documents
+// =====================================================================
+void ActivityStore::LoadWithheld()
+{
+    std::unordered_set<std::string> keys, names;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(m_wdb, "SELECT key_hash, name_hash FROM withheld;", -1, &st, nullptr) == SQLITE_OK)
+    {
+        while (sqlite3_step(st) == SQLITE_ROW)
+        {
+            keys.insert(ColU(st, 0));
+            const std::string name = ColU(st, 1);
+            if (!name.empty()) names.insert(name);
+        }
+        sqlite3_finalize(st);
+    }
+    std::lock_guard<std::mutex> lk(m_withheldMtx);
+    m_withheld.swap(keys);
+    m_withheldNames.swap(names);
+    m_probeCache.clear();
+}
+
+bool ActivityStore::IsWithheldTitle(const std::wstring& exeName, const std::wstring& windowTitle) const
+{
+    if (windowTitle.empty()) return false;
+    {
+        std::lock_guard<std::mutex> lk(m_withheldMtx);
+        if (m_withheldNames.empty()) return false;          // the usual case: no parsing or hashing on the capture threads
+    }
+    std::vector<std::string> ids;
+    for (const std::wstring& name : TitleDocNames(exeName, windowTitle))
+    {
+        ids.push_back(WithheldNameId(DocStem(name)));
+        ids.push_back(WithheldNameId(Lower(name)));         // "report.v2" may be "report.v2.docx" with its extension hidden
+    }
+    std::lock_guard<std::mutex> lk(m_withheldMtx);
+    for (const std::string& id : ids)
+        if (m_withheldNames.count(id)) return true;
+    return false;
+}
+
+bool ActivityStore::IsWithheld(const std::string& key) const
+{
+    if (key.empty()) return false;
+    {
+        std::lock_guard<std::mutex> lk(m_withheldMtx);
+        if (m_withheld.empty()) return false;               // the usual case: no hashing on the capture threads
+    }
+    const std::string id = WithheldId(key);
+    std::lock_guard<std::mutex> lk(m_withheldMtx);
+    return m_withheld.count(id) != 0;
+}
+
+size_t ActivityStore::WithheldCount() const
+{
+    std::lock_guard<std::mutex> lk(m_withheldMtx);
+    return m_withheld.size();
+}
+
+int64_t ActivityStore::DoWithhold(WriterContext& w, const std::string& key, const std::string& reason)
+{
+    if (key.empty()) return 0;
+    PurgeSpec spec;
+    spec.entityKey = key;
+    // Listeners are told about this one item only (OnWithhold): a purge notification would make them drop every
+    // captured page and window text still waiting to be summarized.
+    int64_t rows = DoPurge(w, spec, false);
+    const std::wstring stem = DocStem(EntityKey::BaseName(U2W(key.c_str())));
+    if (!stem.empty()) rows += ScrubWithheldTitles(w, stem);
+    const std::string id = WithheldId(key);
+    const std::string nameId = stem.empty() ? std::string() : WithheldNameId(stem);
+    sqlite3_stmt* st = w.Stmt("INSERT OR REPLACE INTO withheld (key_hash, reason, since_ms, name_hash) VALUES (?1, ?2, ?3, ?4);");
+    if (!st) throw std::runtime_error(sqlite3_errmsg(w.db));
+    BindText(st, 1, id);
+    BindText(st, 2, reason);
+    sqlite3_bind_int64(st, 3, w.nowMs);
+    sqlite3_bind_text(st, 4, nameId.c_str(), (int)nameId.size(), SQLITE_TRANSIENT);
+    Step(w.db, st);
+    bool added = false;
+    {
+        std::lock_guard<std::mutex> lk(m_withheldMtx);
+        added = m_withheld.insert(id).second;
+        if (!nameId.empty()) m_withheldNames.insert(nameId);
+    }
+    for (IWriterSink* s : m_sinks) s->OnWithhold(w, key);
+    // Never the name or path: only that a protected document was kept out.
+    if (added) WARP_LOG_INFO("store", "a protected document is withheld (%s; %lld rows removed)", reason.c_str(), (long long)rows);
+    return rows;
+}
+
+int64_t ActivityStore::ScrubWithheldTitles(WriterContext& w, const std::wstring& stem)
+{
+    // Focus rows not matched to a file whose window title names the document, with their episode and provenance rows.
+    std::vector<int64_t> ids;
+    {
+        sqlite3_stmt* q = w.Stmt("SELECT id, exe_name, window_title FROM app_focus_activity WHERE COALESCE(doc_key, '') = '' "
+                                 "AND window_title LIKE '%' || ?1 || '%' ESCAPE '^';");
+        if (!q) throw std::runtime_error(sqlite3_errmsg(w.db));
+        BindText(q, 1, EscapeLike(W2U(stem)));
+        while (sqlite3_step(q) == SQLITE_ROW)
+            if (TitleNames(ColW(q, 1), ColW(q, 2), stem)) ids.push_back(sqlite3_column_int64(q, 0));
+        sqlite3_reset(q);
+    }
+    static const char* const kDelete[] = {
+        "DELETE FROM app_focus_activity WHERE id = ?1;",
+        "DELETE FROM activity_episode WHERE kind = 'focus' AND raw_id = ?1;",
+        "DELETE FROM observation WHERE kind = 'focus' AND row_id = ?1;",
+    };
+    for (const int64_t id : ids)
+        for (const char* sql : kDelete)
+        {
+            sqlite3_stmt* d = w.Stmt(sql);
+            if (!d) throw std::runtime_error(sqlite3_errmsg(w.db));
+            sqlite3_bind_int64(d, 1, id);
+            Step(w.db, d);
+        }
+    if (!ids.empty()) w.NextChangeSeq();
+    return (int64_t)ids.size();
+}
+
+bool ActivityStore::Withhold(const std::string& key, const std::string& reason, int64_t& rowsDeleted, DWORD timeoutMs)
+{
+    rowsDeleted = 0;
+    if (key.empty()) return false;
+    auto counter = std::make_shared<int64_t>(0);
+    const bool ok = RunSync([this, key, reason, counter](WriterContext& w)
+    {
+        std::vector<PurgeFloor> saved = m_floors;
+        const bool dirty = m_floorsDirty;
+        try { *counter = DoWithhold(w, key, reason); }
+        catch (...) { m_floors = std::move(saved); m_floorsDirty = dirty; throw; }
+    }, timeoutMs);
+    rowsDeleted = *counter;
+    if (ok)
+    {
+        Job post;
+        post.noTxn = true;
+        post.fn = [](WriterContext& w) { sqlite3_exec(w.db, "PRAGMA incremental_vacuum(4000); PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr); };
+        Submit(std::move(post), timeoutMs);
+    }
+    return ok;
+}
+
+bool ActivityStore::LooksProtected(const std::wstring& path)
+{
+    if (path.size() < 4 || !ContentExtract::IsOfficeOpenXml(ContentExtract::ExtensionOf(path))) return false;
+    // Local drives only: a share or an unavailable network drive could block the caller.
+    std::wstring p = path;
+    if (p.compare(0, 4, L"\\\\?\\") == 0)
+    {
+        if (p.size() >= 8 && _wcsnicmp(p.c_str() + 4, L"UNC\\", 4) == 0) return false;
+        p = p.substr(4);
+    }
+    if (p.size() < 3 || p[1] != L':' || (p[2] != L'\\' && p[2] != L'/')) return false;
+    const wchar_t root[4] = { p[0], L':', L'\\', 0 };
+    const UINT type = GetDriveTypeW(root);
+    if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE) return false;
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return false;
+    // Never read a cloud-only file (that would download it) or a directory.
+    if (fad.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN |
+                                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) return false;
+    const uint64_t size = ((uint64_t)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
+    const uint64_t mtime = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | fad.ftLastWriteTime.dwLowDateTime;
+    if (size < 512) return false;                        // smaller than an OLE header
+    std::wstring folded = p;
+    for (wchar_t& c : folded) c = (wchar_t)towlower(c);
+    {
+        std::lock_guard<std::mutex> lk(m_withheldMtx);
+        auto it = m_probeCache.find(folded);
+        if (it != m_probeCache.end() && it->second.size == size && it->second.mtime == mtime) return it->second.protectedFile;
+    }
+    const bool prot = ContentExtract::IsCompoundFile(path);
+    std::lock_guard<std::mutex> lk(m_withheldMtx);
+    if (m_probeCache.size() >= 1024) m_probeCache.clear();
+    m_probeCache[folded] = ProbeEntry{ size, mtime, prot };
+    return prot;
 }
 
 void ActivityStore::SignalSubject(WriterContext&, SubjectSignal signal)
@@ -265,14 +553,15 @@ void ActivityStore::DoWriteSummary(WriterContext& w, const SummaryWrite& s)
         WARP_LOG_INFO("summary", "summary for a purged subject discarded");
         return;
     }
-    if (s.expectedSummaryId >= 0 && current != s.expectedSummaryId)
+    if (s.makeCurrent && s.expectedSummaryId >= 0 && current != s.expectedSummaryId)
     {
         WARP_LOG_DEBUG("summary", "%s summary discarded: a newer summary was written meanwhile", s.method.c_str());
         return;
     }
     sqlite3_stmt* ins = w.Stmt(
         "INSERT INTO subject_summary (subject_id, brief, detailed, method, source, model, prompt_version, fingerprint, content_hash, "
-        "input_chars, truncated, trigger_ms, created_ms, duration_ms, stats) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15);");
+        "input_chars, truncated, trigger_ms, created_ms, duration_ms, stats, source_modified_ms, content_sketch) "
+        "VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17);");
     if (!ins) throw std::runtime_error(sqlite3_errmsg(w.db));
     sqlite3_bind_int64(ins, 1, id);
     sqlite3_bind_text(ins, 2, s.brief.c_str(), (int)s.brief.size(), SQLITE_TRANSIENT);
@@ -289,9 +578,34 @@ void ActivityStore::DoWriteSummary(WriterContext& w, const SummaryWrite& s)
     sqlite3_bind_int64(ins, 13, w.nowMs);
     sqlite3_bind_int64(ins, 14, s.durationMs);
     BindText(ins, 15, s.statsJson);
+    if (s.sourceModifiedMs > 0) sqlite3_bind_int64(ins, 16, s.sourceModifiedMs);
+    else sqlite3_bind_null(ins, 16);
+    BindText(ins, 17, s.contentSketch);
     Step(w.db, ins);
     const int64_t summaryId = sqlite3_last_insert_rowid(w.db);
     const int64_t seq = w.NextChangeSeq();
+    if (!s.episodeId.empty())
+    {
+        RememberEpisodeSummary(w, s.episodeId, id, summaryId);   // for the episode's rows stored after this
+        // The rows of the focus episode whose window text this version describes (written before it was ready).
+        sqlite3_stmt* l = w.Stmt("UPDATE app_focus_activity SET summary_id = ?2 WHERE subject_id = ?1 AND id IN "
+                                 "(SELECT raw_id FROM activity_episode WHERE kind = 'focus' AND episode_id = ?3);");
+        if (!l) throw std::runtime_error(sqlite3_errmsg(w.db));
+        sqlite3_bind_int64(l, 1, id);
+        sqlite3_bind_int64(l, 2, summaryId);
+        BindText(l, 3, s.episodeId);
+        Step(w.db, l);
+    }
+    if (!s.makeCurrent)
+    {
+        // What one visit showed: the subject keeps its current summary and search text.
+        sqlite3_stmt* up = w.Stmt("UPDATE subject SET change_seq = ?2 WHERE id = ?1;");
+        if (!up) throw std::runtime_error(sqlite3_errmsg(w.db));
+        sqlite3_bind_int64(up, 1, id);
+        sqlite3_bind_int64(up, 2, seq);
+        Step(w.db, up);
+        return;
+    }
     sqlite3_stmt* up = w.Stmt(
         "UPDATE subject SET current_summary_id = ?2, state = 'ready', state_detail = ?3, attempts = 0, next_attempt_ms = 0, "
         "fingerprint = ?4, change_seq = ?5 WHERE id = ?1;");
@@ -338,6 +652,57 @@ bool ActivityStore::WriteSummary(const SummaryWrite& s)
 {
     if (s.subjectKey.empty() || s.brief.empty() || s.detailed.empty()) return false;
     return Enqueue([this, s](WriterContext& w) { DoWriteSummary(w, s); }, true);
+}
+
+bool ActivityStore::LinkEpisodeSummary(const std::string& episodeId, int64_t subjectId, int64_t summaryId)
+{
+    if (episodeId.empty() || subjectId <= 0 || summaryId <= 0) return false;
+    return Enqueue([this, episodeId, subjectId, summaryId](WriterContext& w)
+    {
+        sqlite3_stmt* q = w.Stmt("SELECT 1 FROM subject_summary WHERE id = ?1 AND subject_id = ?2;");
+        if (!q) throw std::runtime_error(sqlite3_errmsg(w.db));
+        sqlite3_bind_int64(q, 1, summaryId);
+        sqlite3_bind_int64(q, 2, subjectId);
+        const bool exists = sqlite3_step(q) == SQLITE_ROW;
+        sqlite3_reset(q);
+        if (!exists) return;                                     // purged meanwhile
+        RememberEpisodeSummary(w, episodeId, subjectId, summaryId);
+        sqlite3_stmt* l = w.Stmt("UPDATE app_focus_activity SET summary_id = ?2 WHERE subject_id = ?1 AND id IN "
+                                 "(SELECT raw_id FROM activity_episode WHERE kind = 'focus' AND episode_id = ?3);");
+        if (!l) throw std::runtime_error(sqlite3_errmsg(w.db));
+        sqlite3_bind_int64(l, 1, subjectId);
+        sqlite3_bind_int64(l, 2, summaryId);
+        BindText(l, 3, episodeId);
+        Step(w.db, l);
+    }, true);
+}
+
+void ActivityStore::RememberEpisodeSummary(WriterContext& w, const std::string& episodeId, int64_t subjectId, int64_t summaryId)
+{
+    if (episodeId.empty() || subjectId <= 0 || summaryId <= 0) return;
+    if (m_episodeSummaries.size() >= 256 && !m_episodeSummaries.count(episodeId))
+    {
+        auto oldest = m_episodeSummaries.begin();
+        for (auto it = m_episodeSummaries.begin(); it != m_episodeSummaries.end(); ++it)
+            if (it->second.sinceMs < oldest->second.sinceMs) oldest = it;
+        m_episodeSummaries.erase(oldest);
+    }
+    m_episodeSummaries[episodeId] = EpisodeSummary{ subjectId, summaryId, w.nowMs };
+}
+
+int64_t ActivityStore::EpisodeSummaryFor(WriterContext& w, const std::string& episodeId, int64_t subjectId)
+{
+    if (episodeId.empty()) return 0;
+    auto it = m_episodeSummaries.find(episodeId);
+    if (it == m_episodeSummaries.end() || it->second.subjectId != subjectId) return 0;
+    sqlite3_stmt* q = w.Stmt("SELECT 1 FROM subject_summary WHERE id = ?1 AND subject_id = ?2;");
+    if (!q) throw std::runtime_error(sqlite3_errmsg(w.db));
+    sqlite3_bind_int64(q, 1, it->second.summaryId);
+    sqlite3_bind_int64(q, 2, subjectId);
+    const bool exists = sqlite3_step(q) == SQLITE_ROW;
+    sqlite3_reset(q);
+    if (!exists) { m_episodeSummaries.erase(it); return 0; }
+    return it->second.summaryId;
 }
 
 void ActivityStore::DoWriteSubjectState(WriterContext& w, const SubjectStateWrite& s)
@@ -420,7 +785,7 @@ void ActivityStore::DeleteOrphanSubjects(WriterContext& w, int64_t olderThanMs)
 void ActivityStore::PurgeSummaries(WriterContext& w, const PurgeSpec& spec)
 {
     if (!spec.entityKey.empty())
-        DeleteSubjects(w, "key = ?1", { spec.entityKey });
+        DeleteSubjects(w, "key = ?1 OR (kind = 'app' AND key LIKE ?2 || '#%' ESCAPE '^')", { spec.entityKey, EscapeLike(spec.entityKey) });
     if (!spec.domain.empty())
     {
         const std::string exact = EntityKey::Key(spec.domain);
@@ -456,8 +821,11 @@ void ActivityStore::SummaryMaintenance(WriterContext& w)
         sqlite3_bind_int64(st, 1, cut);
         Step(w.db, st);
     }
-    // Superseded summary versions that no stored activity row refers to any more.
-    static const char* const kPrune[] = {
+    // Superseded summary versions that no stored activity row refers to any more - except a visit's version whose
+    // episode rows are still to come (kept for a few hours).
+    for (auto it = m_episodeSummaries.begin(); it != m_episodeSummaries.end();)
+        it = w.nowMs - it->second.sinceMs > 6 * 3600000LL ? m_episodeSummaries.erase(it) : std::next(it);
+    static const char* const kLive[] = {
         "DROP TABLE IF EXISTS temp.live_summaries;",
         "CREATE TEMP TABLE live_summaries (id INTEGER PRIMARY KEY);",
         "INSERT OR IGNORE INTO temp.live_summaries SELECT current_summary_id FROM subject WHERE current_summary_id IS NOT NULL;",
@@ -465,6 +833,19 @@ void ActivityStore::SummaryMaintenance(WriterContext& w)
         "INSERT OR IGNORE INTO temp.live_summaries SELECT DISTINCT summary_id FROM app_launch_activity WHERE summary_id IS NOT NULL;",
         "INSERT OR IGNORE INTO temp.live_summaries SELECT DISTINCT summary_id FROM browsing_activity WHERE summary_id IS NOT NULL;",
         "INSERT OR IGNORE INTO temp.live_summaries SELECT DISTINCT summary_id FROM app_focus_activity WHERE summary_id IS NOT NULL;",
+    };
+    for (const char* sql : kLive)
+    {
+        Statement st(w.db, sql);
+        Step(w.db, st);
+    }
+    for (const auto& kv : m_episodeSummaries)
+    {
+        Statement st(w.db, "INSERT OR IGNORE INTO temp.live_summaries (id) VALUES (?1);");
+        sqlite3_bind_int64(st, 1, kv.second.summaryId);
+        Step(w.db, st);
+    }
+    static const char* const kPrune[] = {
         "DELETE FROM subject_summary WHERE id NOT IN (SELECT id FROM temp.live_summaries);",
         "DROP TABLE temp.live_summaries;",
     };
@@ -594,14 +975,23 @@ std::vector<WindowSubject> ActivityStore::WindowSubjects(int64_t startMs, int64_
         std::set<int64_t> editMinutes;
         int64_t last = 0;
         std::map<std::wstring, double> apps;
+        // The model-written version the subject's rows linked last inside the window: what the item was then
+        // (a page or a window shows different things over time; a document changes between versions).
+        int64_t linked = 0, linkedMs = 0;
+        void Link(int64_t summaryId, int64_t ms)
+        {
+            if (summaryId && ms >= linkedMs) { linked = summaryId; linkedMs = ms; }
+        }
     };
     std::unordered_map<int64_t, Acc> acc;
     // One consistent snapshot of all four tables.
     sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr);
     {
         sqlite3_stmt* st = nullptr;
-        if (sqlite3_prepare_v2(db, "SELECT subject_id, action, event_ms, source_exe FROM file_activity "
-                                   "WHERE subject_id IS NOT NULL AND event_ms BETWEEN ?1 AND ?2;", -1, &st, nullptr) == SQLITE_OK)
+        if (sqlite3_prepare_v2(db, "SELECT f.subject_id, f.action, f.event_ms, f.source_exe, "
+                                   "CASE WHEN m.method = 'model' THEN m.id ELSE 0 END FROM file_activity f "
+                                   "LEFT JOIN subject_summary m ON m.id = f.summary_id "
+                                   "WHERE f.subject_id IS NOT NULL AND f.event_ms BETWEEN ?1 AND ?2;", -1, &st, nullptr) == SQLITE_OK)
         {
             sqlite3_bind_int64(st, 1, startMs);
             sqlite3_bind_int64(st, 2, endMs);
@@ -613,6 +1003,7 @@ std::vector<WindowSubject> ActivityStore::WindowSubjects(int64_t startMs, int64_
                 if (action == "OPEN") ++a.opens;
                 else if (action == "MODIFY" || action == "CREATE") a.editMinutes.insert(ms / 60000);
                 a.last = (std::max)(a.last, ms);
+                a.Link(sqlite3_column_int64(st, 4), ms);
             }
             sqlite3_finalize(st);
         }
@@ -629,8 +1020,10 @@ std::vector<WindowSubject> ActivityStore::WindowSubjects(int64_t startMs, int64_
             }
             sqlite3_finalize(st);
         }
-        if (sqlite3_prepare_v2(db, "SELECT subject_id, event_ms, COALESCE(dwell_secs, 0), browser FROM browsing_activity "
-                                   "WHERE subject_id IS NOT NULL AND event_ms BETWEEN ?1 AND ?2;", -1, &st, nullptr) == SQLITE_OK)
+        if (sqlite3_prepare_v2(db, "SELECT b.subject_id, b.event_ms, COALESCE(b.dwell_secs, 0), b.browser, "
+                                   "CASE WHEN m.method = 'model' THEN m.id ELSE 0 END FROM browsing_activity b "
+                                   "LEFT JOIN subject_summary m ON m.id = b.summary_id "
+                                   "WHERE b.subject_id IS NOT NULL AND b.event_ms BETWEEN ?1 AND ?2;", -1, &st, nullptr) == SQLITE_OK)
         {
             sqlite3_bind_int64(st, 1, startMs);
             sqlite3_bind_int64(st, 2, endMs);
@@ -641,11 +1034,14 @@ std::vector<WindowSubject> ActivityStore::WindowSubjects(int64_t startMs, int64_
                 a.dwell += (std::max)(0, sqlite3_column_int(st, 2));
                 a.last = (std::max)(a.last, sqlite3_column_int64(st, 1));
                 a.apps[ColW(st, 3)] += 1;
+                a.Link(sqlite3_column_int64(st, 4), sqlite3_column_int64(st, 1));
             }
             sqlite3_finalize(st);
         }
-        if (sqlite3_prepare_v2(db, "SELECT subject_id, start_ts, end_ts, duration_secs, COALESCE(active_secs, -1), exe_name "
-                                   "FROM app_focus_activity WHERE subject_id IS NOT NULL AND end_ts * 1000 >= ?1 AND start_ts * 1000 <= ?2;",
+        if (sqlite3_prepare_v2(db, "SELECT f.subject_id, f.start_ts, f.end_ts, f.duration_secs, COALESCE(f.active_secs, -1), f.exe_name, "
+                                   "CASE WHEN m.method = 'model' THEN m.id ELSE 0 END FROM app_focus_activity f "
+                                   "LEFT JOIN subject_summary m ON m.id = f.summary_id "
+                                   "WHERE f.subject_id IS NOT NULL AND f.end_ts * 1000 >= ?1 AND f.start_ts * 1000 <= ?2;",
                                -1, &st, nullptr) == SQLITE_OK)
         {
             sqlite3_bind_int64(st, 1, startMs);
@@ -665,6 +1061,7 @@ std::vector<WindowSubject> ActivityStore::WindowSubjects(int64_t startMs, int64_
                 ++a.sessions;
                 a.last = (std::max)(a.last, (std::min)(e, endMs));
                 a.apps[ColW(st, 5)] += clipped + 1;
+                a.Link(sqlite3_column_int64(st, 6), (std::min)(e, endMs));
             }
             sqlite3_finalize(st);
         }
@@ -674,8 +1071,12 @@ std::vector<WindowSubject> ActivityStore::WindowSubjects(int64_t startMs, int64_
 
     const std::string sql = std::string("SELECT ") + kSubjectCols +
         "FROM subject s LEFT JOIN subject_summary m ON m.id = s.current_summary_id WHERE s.id = ?1;";
+    const std::string versionSql = std::string("SELECT ") + kSubjectCols +
+        "FROM subject_summary m JOIN subject s ON s.id = m.subject_id WHERE m.id = ?1 AND m.subject_id = ?2;";
     sqlite3_stmt* st = nullptr;
+    sqlite3_stmt* version = nullptr;
     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return out;
+    if (sqlite3_prepare_v2(db, versionSql.c_str(), -1, &version, nullptr) != SQLITE_OK) version = nullptr;
     for (auto& kv : acc)
     {
         sqlite3_reset(st);
@@ -685,6 +1086,13 @@ std::vector<WindowSubject> ActivityStore::WindowSubjects(int64_t startMs, int64_
         ws.subject = ReadSubject(st);
         if (!(SubjectKindBit(ws.subject.kind) & kinds)) continue;
         const Acc& a = kv.second;
+        if (version && a.linked && a.linked != ws.subject.summaryId)
+        {
+            sqlite3_reset(version);
+            sqlite3_bind_int64(version, 1, a.linked);
+            sqlite3_bind_int64(version, 2, kv.first);
+            if (sqlite3_step(version) == SQLITE_ROW) ws.subject = ReadSubject(version);
+        }
         ws.activeSecs = (int)(a.active + 0.5);
         ws.opens = a.opens;
         ws.edits = (int)a.editMinutes.size();
@@ -700,6 +1108,7 @@ std::vector<WindowSubject> ActivityStore::WindowSubjects(int64_t startMs, int64_
         out.push_back(std::move(ws));
     }
     sqlite3_finalize(st);
+    if (version) sqlite3_finalize(version);
     std::sort(out.begin(), out.end(), [](const WindowSubject& a, const WindowSubject& b)
     {
         if (a.score != b.score) return a.score > b.score;
@@ -720,7 +1129,8 @@ std::vector<ActivityItem> ActivityStore::QueryActivity(int64_t startMs, int64_t 
     limit = (std::max)(1, (std::min)(limit, 1000));
     const std::string sql = std::string(
         "SELECT t.type, t.id, t.start_ms, t.end_ms, t.action, t.app, t.title, t.path, t.active, t.subject_id, "
-        "s.key, s.kind, s.state, s.display, s.locator, t.summary_id, m.brief, m.detailed, m.method FROM ("
+        "s.key, s.kind, s.state, s.display, s.locator, t.summary_id, m.brief, m.detailed, m.method, s.context, "
+        "COALESCE(m.source_modified_ms, 0) FROM ("
         "  SELECT 'file' AS type, id, event_ms AS start_ms, event_ms AS end_ms, action, source_exe AS app, NULL AS title, path, "
         "         NULL AS active, subject_id, summary_id FROM file_activity WHERE subject_id IS NOT NULL AND event_ms BETWEEN ?1 AND ?2 "
         "  UNION ALL SELECT 'launch', id, event_ms, event_ms, 'launch', exe_name, NULL, exe_path, NULL, subject_id, summary_id "
@@ -768,6 +1178,8 @@ std::vector<ActivityItem> ActivityStore::QueryActivity(int64_t startMs, int64_t 
         a.brief = ColU(st, 16);
         a.detailed = ColU(st, 17);
         a.method = ColU(st, 18);
+        a.subjectContext = ColW(st, 19);
+        a.sourceModifiedMs = sqlite3_column_int64(st, 20);
         out.push_back(std::move(a));
     }
     sqlite3_finalize(st);
@@ -791,6 +1203,22 @@ std::vector<SubjectInfo> ActivityStore::SummariesById(const std::vector<int64_t>
     }
     sqlite3_finalize(st);
     return out;
+}
+
+bool ActivityStore::LatestContentSummary(int64_t subjectId, SubjectInfo& out)
+{
+    ReadLease rl = AcquireReader();
+    if (!rl || !subjectId) return false;
+    const std::string sql = std::string("SELECT ") + kSubjectCols +
+        "FROM subject_summary m JOIN subject s ON s.id = m.subject_id "
+        "WHERE m.subject_id = ?1 AND COALESCE(m.content_sketch, '') <> '' ORDER BY m.id DESC LIMIT 1;";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(rl.get(), sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, subjectId);
+    const bool found = sqlite3_step(st) == SQLITE_ROW;
+    if (found) out = ReadSubject(st);
+    sqlite3_finalize(st);
+    return found;
 }
 
 // =====================================================================
@@ -832,6 +1260,27 @@ bool ActivityStore::FindContextSummary(const std::string& scope, const std::stri
     if (sqlite3_prepare_v2(rl.get(), sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
     BindText(st, 1, scope);
     BindText(st, 2, signature);
+    const bool found = sqlite3_step(st) == SQLITE_ROW;
+    if (found) out = ReadContext(st);
+    sqlite3_finalize(st);
+    return found;
+}
+
+bool ActivityStore::FindRecentContextSummary(const std::string& scope, int64_t windowMs, int64_t endFromMs, int64_t endToMs,
+                                             ContextSummaryRow& out)
+{
+    ReadLease rl = AcquireReader();
+    if (!rl) return false;
+    const std::string sql = std::string("SELECT ") + kContextCols +
+        "FROM context_summary WHERE scope = ?1 AND kind = 'window' AND end_ms - start_ms BETWEEN ?2 AND ?3 "
+        "AND end_ms BETWEEN ?4 AND ?5 ORDER BY end_ms DESC, id DESC LIMIT 1;";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(rl.get(), sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    BindText(st, 1, scope);
+    sqlite3_bind_int64(st, 2, windowMs - 120000);
+    sqlite3_bind_int64(st, 3, windowMs + 120000);
+    sqlite3_bind_int64(st, 4, endFromMs);
+    sqlite3_bind_int64(st, 5, endToMs);
     const bool found = sqlite3_step(st) == SQLITE_ROW;
     if (found) out = ReadContext(st);
     sqlite3_finalize(st);

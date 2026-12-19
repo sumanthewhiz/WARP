@@ -317,7 +317,8 @@ void FocusTracker::CheckpointLocked(int64_t endMs, bool open, const char* reason
     r.idleSecs = (std::min)(whole - r.activeSecs - r.passiveSecs, (int)std::lround(s.idleSecs));
     r.unknownSecs = whole - r.activeSecs - r.passiveSecs - r.idleSecs;
     r.docResolution = s.redaction == Redaction::None ? s.doc.resolution : "withheld";
-    if (s.redaction == Redaction::None)
+    // A document in an excluded folder: the row keeps only the app (its title names the document).
+    if (s.redaction == Redaction::None && s.doc.resolution != "excluded")
     {
         r.windowTitle = s.title;
         if (!s.doc.key.empty())
@@ -341,6 +342,7 @@ void FocusTracker::CheckpointLocked(int64_t endMs, bool open, const char* reason
     r.ctx.evidence.resolutionValidUntilMs = s.doc.validUntilMs;
     r.ctx.evidence.windowInstance = s.doc.instance;
     r.ctx.evidence.redaction = s.redaction == Redaction::None ? "none" : "content_withheld";
+    s.episodeActiveBase += (std::max)(0, r.activeSecs);
     out.push_back(std::move(r));
     s.startMs = endMs;
     s.activeSecs = s.passiveSecs = s.idleSecs = s.unknownSecs = 0;
@@ -475,17 +477,23 @@ bool FocusTracker::GetCurrentSession(ActiveSession& out) const
     const int64_t now = NowMs();
     out.exeName = m_cur.exeName;
     out.exePath = m_cur.exePath;
-    out.windowTitle = m_cur.redaction == Redaction::None ? m_cur.title : std::wstring();
+    const bool excludedDoc = m_cur.doc.resolution == "excluded";
+    out.windowTitle = m_cur.redaction == Redaction::None && !excludedDoc ? m_cur.title : std::wstring();
     out.startedAtUtcSecs = m_cur.startMs / 1000;
     out.durationSoFarSecs = (int)((now - m_cur.startMs) / 1000);
     out.activeSecsSoFar = (int)std::lround((std::min)(m_cur.activeSecs, (double)out.durationSoFarSecs));
     out.passiveSecsSoFar = (std::min)(out.durationSoFarSecs - out.activeSecsSoFar, (int)std::lround(m_cur.passiveSecs));
     out.idleSecsSoFar = (std::min)(out.durationSoFarSecs - out.activeSecsSoFar - out.passiveSecsSoFar, (int)std::lround(m_cur.idleSecs));
     out.unknownSecsSoFar = out.durationSoFarSecs - out.activeSecsSoFar - out.passiveSecsSoFar - out.idleSecsSoFar;
+    out.episodeActiveSecs = m_cur.episodeActiveBase + out.activeSecsSoFar;
     out.aumid = m_cur.aumid;
     out.docResolution = m_cur.redaction == Redaction::None ? m_cur.doc.resolution : "withheld";
     out.episodeId = m_cur.episodeId;
     out.confidence = m_cur.ctx.confidence;
+    out.hwnd = m_cur.hwnd;
+    out.pid = m_cur.pid;
+    out.windowClass = m_cur.windowClass;
+    out.redacted = m_cur.redaction != Redaction::None || excludedDoc;
     if (m_cur.redaction == Redaction::None && !m_cur.doc.key.empty())
     {
         out.docKey = m_cur.doc.key;

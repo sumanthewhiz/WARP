@@ -5,7 +5,8 @@
 //   * Subject signals from the store writer (IWriterSink): a document or image was explicitly
 //     opened, edited by an attributed process or used in a resolved foreground session; an app was
 //     launched or used; a web page was visited.
-//   * Web page text captured by WebCapture after the page stayed in the foreground (kept in memory
+//   * Web page text captured by WebCapture after the page stayed in the foreground, and the text of
+//     app windows read by AppContentCapture after the person spent a while on them (kept in memory
 //     only, never persisted; only the summary is stored).
 //   * Context requests from the API / UI.
 // Work
@@ -24,6 +25,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -47,6 +49,16 @@ struct PageText
     int64_t      capturedMs = 0;
 };
 
+// Captured text of an application window (UI Automation), for the subject the store gives that window.
+struct AppText
+{
+    std::string  subjectKey;    // ActivityStore::SubjectForAppWindow, else SubjectForApp
+    std::string  episodeId;     // focus episode it was read in (its rows link the summary)
+    std::wstring windowTitle;   // normalized window title
+    std::wstring text;          // visible text, bounded
+    int64_t      capturedMs = 0;
+};
+
 class SummaryEngine : public IWriterSink
 {
 public:
@@ -59,6 +71,7 @@ public:
         bool         enabled = true;
         bool         onBattery = true;  // allowed to run on battery
         bool         documents = true, images = true, apps = true, web = true;
+        bool         appContent = true;     // summarize what app windows showed (SummarizeAppContent)
         int          maxDocumentChars = 3000;
         int          contextRefreshMinutes = 15;
         int          modelIdleSeconds = 300;
@@ -97,6 +110,8 @@ public:
         int64_t     id = 0, generatedMs = 0;
         std::vector<WindowSubject> items;      // the selected inputs, most significant first
         int         pendingItems = 0;          // selected items still waiting for their own summary
+        bool        stale = false;             // written a little earlier for this period length; items have changed since
+        bool        updating = false;          // a newer summary is being written
     };
 
     struct Status
@@ -107,6 +122,8 @@ public:
         std::string currentJob;         // e.g. "document: Report.docx"
         size_t      queued = 0, queuedFresh = 0, queuedBacklog = 0, queuedContext = 0;
         uint64_t    summarized = 0, fallbacks = 0, failures = 0, contexts = 0, catalogHits = 0, skipped = 0;
+        uint64_t    withheld = 0;       // protected documents found and withheld since start
+        uint64_t    reused = 0;         // items used again whose content had not changed (no model work)
         std::string lastError;
         DWORD       inferencePid = 0, contentPid = 0;
         std::string inferenceIntegrity, contentIntegrity;
@@ -128,9 +145,11 @@ public:
     void OnSubjectSignal(WriterContext& w, const SubjectSignal& s) override;
     void OnClearAll(WriterContext& w) override;
     void OnPurge(WriterContext& w) override;
+    void OnWithhold(WriterContext& w, const std::string& key) override;
 
     // Any thread; never blocks. The text is held in memory until summarized, then dropped.
     void SubmitPageText(PageText page);
+    void SubmitAppText(AppText text);
 
     ContextResult GetContext(const ContextRequest& r);
     Status GetStatus();
@@ -153,7 +172,7 @@ private:
     struct ContextTask;
     struct Job
     {
-        enum Type { Subject, Page, WebMetadata, Context } type = Subject;
+        enum Type { Subject, Page, WebMetadata, Context, AppContent } type = Subject;
         int priority = P_FRESH;
         int64_t triggerMs = 0;
         int64_t notBeforeMs = 0;
@@ -161,6 +180,7 @@ private:
         std::string key;                 // subject key (Subject/Page/WebMetadata) or context signature
         int64_t subjectId = 0;
         std::shared_ptr<PageText> page;
+        std::shared_ptr<AppText> app;
         std::shared_ptr<ContextTask> context;
     };
 
@@ -174,7 +194,11 @@ private:
     void ProcessApp(const SubjectInfo& s, const Job& j);
     void ProcessPage(const Job& j);
     void ProcessWebMetadata(const Job& j);
+    void ProcessAppContent(const Job& j);
+    void NoteReused();
     void ProcessContext(const Job& j);
+    void StoreSummary(const SummaryWrite& w);          // engine thread; Loop flushes after the job
+    void StoreState(const SubjectStateWrite& st);
     void ForgetContextTask(const std::shared_ptr<ContextTask>& task);   // m_mtx held
     void Housekeeping();                 // hourly digests, current-window refresh, recovery, idle workers
 
@@ -194,7 +218,10 @@ private:
     bool Blocked();                      // paused / disabled / on battery
 
     void WriteFallback(const SubjectInfo& s, const SummaryPrompts::ItemInput& in, const std::string& fingerprint,
-                       const std::string& detail, int64_t triggerMs, const std::string& source);
+                       const std::string& detail, int64_t triggerMs, const std::string& source, int64_t sourceModifiedMs = 0,
+                       const std::string& contentSketch = std::string());
+    // A password-protected or encrypted document: everything about it is deleted and it is never recorded again.
+    void WithholdProtected(const SubjectInfo& s, const std::string& reason);
     void Fail(const SubjectInfo& s, const std::string& error, bool countAttempt);
 
     // Context selection / signature (pure helpers live in the .cpp)
@@ -229,9 +256,16 @@ private:
 
     int64_t m_lastHousekeepingMs = 0, m_lastRecoveryMs = 0, m_lastRefreshMs = 0;
     std::string m_lastRefreshCoarse;
+    bool m_wrote = false;                // the running job wrote to the store (engine thread only)
     int64_t m_lastDigestHourMs = 0;
+    std::map<std::string, int64_t> m_contextQueuedMs;   // "scope|minutes" -> last time a rewrite was queued (m_mtx)
     std::unordered_map<std::string, int64_t> m_lastChecked;   // subject key -> last time its file was checked
 
     std::mutex m_statusMtx;
     Status m_status;
+
+#ifdef WARP_UNIT_TESTS
+    friend struct SummaryEngineTestAccess;
+    std::function<void()> m_beforeJob;   // tests: runs on the engine thread before each job (set before Start)
+#endif
 };

@@ -9,11 +9,42 @@
 #include "EntityKey.h"
 #include "Json.h"
 #include "SummaryEngine.h"
+#include "sqlite3.h"
 
+#include <atomic>
 #include <filesystem>
+#include <functional>
+#include <memory>
+
+// Runs a function on the engine thread before each job (installed before the engine starts).
+struct SummaryEngineTestAccess
+{
+    static void BeforeEachJob(SummaryEngine& e, std::function<void()> fn) { e.m_beforeJob = std::move(fn); }
+};
 
 namespace
 {
+    // Holds the engine thread before its next job once armed, until released (or 60 s pass).
+    struct JobGate
+    {
+        HANDLE entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        HANDLE release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        std::atomic<bool> armed{ false };
+        ~JobGate() { CloseHandle(entered); CloseHandle(release); }
+        void Hold()
+        {
+            if (!armed.exchange(false)) return;
+            SetEvent(entered);
+            WaitForSingleObject(release, 60000);
+        }
+    };
+    // Releases a gate when the test ends, before the fixture stops the engine (also when a REQUIRE fails).
+    struct ReleaseOnExit
+    {
+        std::shared_ptr<JobGate> gate;
+        ~ReleaseOnExit() { SetEvent(gate->release); }
+    };
+
     struct EngineFixture
     {
         wt::TempDir   dir;
@@ -85,6 +116,37 @@ namespace
 
     std::wstring Fx(const wchar_t* name) { return wt::Fixture(std::wstring(L"content\\") + name); }
     bool Has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
+
+    // A COUNT(*) read straight from the fixture's database file (a second connection, as an auditor would).
+    int64_t Count(const EngineFixture& f, const char* sql)
+    {
+        sqlite3* db = nullptr;
+        int64_t n = -1;
+        if (sqlite3_open_v2(WarpJson::WideToUtf8(f.dir.File(L"warp.db")).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK)
+        {
+            sqlite3_stmt* st = nullptr;
+            if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW) n = sqlite3_column_int64(st, 0);
+            sqlite3_finalize(st);
+        }
+        sqlite3_close(db);
+        return n;
+    }
+
+    const std::wstring kTeams = L"C:\\Program Files\\WindowsApps\\MSTeams_25.1.0.0_arm64__8wekyb3d8bbwe\\ms-teams.exe";
+
+    FocusEventRecord TeamsWindow(const wchar_t* title, int activeSecs, int64_t startMs, int64_t endMs, const char* episode)
+    {
+        FocusEventRecord r;
+        r.exePath = kTeams;
+        r.exeName = L"ms-teams.exe";
+        r.windowTitle = title;
+        r.startMs = startMs;
+        r.endMs = endMs;
+        r.activeSecs = activeSecs;
+        r.ctx.evidence.episodeId = episode;
+        r.ctx.evidence.revision = 1;
+        return r;
+    }
 }
 
 TEST(Engine, ReportsTheModelAsUnavailableAndWhy)
@@ -117,6 +179,18 @@ TEST(Engine, DocumentsWithoutAModelGetAnExtractiveSummary)
     CHECK(Has(s.brief, "tidewater-release-notes.md"));
     CHECK(Has(s.detailed, "Tidewater"));
     CHECK(f.engine.GetStatus().fallbacks >= 1);
+    // The summary records the file version it was written from: its last-write time.
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    REQUIRE(GetFileAttributesExW(doc.c_str(), GetFileExInfoStandard, &fad));
+    const uint64_t ft = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | fad.ftLastWriteTime.dwLowDateTime;
+    CHECK_EQ(s.sourceModifiedMs, (int64_t)((ft - 116444736000000000ULL) / 10000));
+    // Opened again unchanged: the same summary, no new version.
+    f.store.RecordFile(Open(doc));
+    Sleep(1500);
+    REQUIRE(f.Barrier());
+    SubjectInfo again;
+    REQUIRE(f.store.GetSubject(EntityKey::FileKey(doc), again));
+    CHECK_EQ(again.summaryId, s.summaryId);
 }
 
 TEST(Engine, OfficePdfAndImageFilesAreReadInTheSandbox)
@@ -146,16 +220,283 @@ TEST(Engine, UnreadableFilesGetAMetadataSummaryWithTheReason)
 {
     EngineFixture f;
     REQUIRE(f.open);
-    const std::wstring locked = Fx(L"password-protected.docx"), empty = Fx(L"empty.txt");
-    f.store.RecordFile(Open(locked));
+    const std::wstring empty = Fx(L"empty.txt");
     f.store.RecordFile(Open(empty));
-    const SubjectInfo a = f.WaitForSummary(EntityKey::FileKey(locked));
     const SubjectInfo b = f.WaitForSummary(EntityKey::FileKey(empty));
-    CHECK_EQ(a.method, std::string("metadata"));
-    CHECK(Has(a.stateDetail, "password protected"));
-    CHECK(!Has(a.detailed, "salary"));                      // the protected text is never read
     CHECK_EQ(b.method, std::string("metadata"));
     CHECK(Has(b.stateDetail, "empty file"));
+}
+
+TEST(Engine, ProtectedDocumentsFoundWhileReadingAreWithheld)
+{
+    // The store keeps a file it can tell is protected out before recording it. A document that was recorded first
+    // (protected later, or recognized only by its reader) is withheld when the engine finds out: everything about it
+    // is deleted, and it is never recorded again.
+    EngineFixture f(SummaryEngine::Config(), false);
+    REQUIRE(f.open);
+    const std::wstring path = f.dir.File(L"Offer letter.docx");
+    f.store.RecordFile(Open(path));                             // not there yet: nothing to probe
+    REQUIRE(f.Barrier());
+    const std::string key = EntityKey::FileKey(path);
+    SubjectInfo s;
+    REQUIRE(f.store.GetSubject(key, s));
+    REQUIRE(CopyFileW(Fx(L"password-protected.docx").c_str(), path.c_str(), FALSE));
+    f.engine.Start(&f.store, f.Configure(SummaryEngine::Config()));
+    // The store keeps the key out first; the engine counts it once the deletion has committed.
+    const ULONGLONG until = GetTickCount64() + 60000;
+    while ((!f.store.IsWithheld(key) || f.engine.GetStatus().withheld == 0) && GetTickCount64() < until) Sleep(100);
+    CHECK(f.store.IsWithheld(key));
+    CHECK(!f.store.GetSubject(key, s));
+    CHECK_EQ(f.engine.GetStatus().withheld, (uint64_t)1);
+    CHECK(f.store.QueryActivity(0, wt::NowMs() + 60000, SUBJECT_ALL, 10).empty());
+    CHECK_EQ(Count(f, "SELECT COUNT(*) FROM subject_summary;"), (int64_t)0);
+    f.store.RecordFile(Open(path));
+    REQUIRE(f.Barrier());
+    CHECK(!f.store.GetSubject(key, s));
+}
+
+TEST(Engine, AppWindowsAreSummarizedFromTheirTitleUntilTheirTextIsRead)
+{
+    EngineFixture f;
+    REQUIRE(f.open);
+    const int64_t now = wt::NowMs();
+    const FocusEventRecord chat = TeamsWindow(L"Chat | Alice Smith, Bob Jones | Microsoft Teams", 35, now - 60000, now - 20000, "focus-e1");
+    f.store.RecordFocus(chat);
+    const std::string key = StoreUtil::AppEntityKey(kTeams, L"") + "#chat | alice smith, bob jones";
+    const SubjectInfo s = f.WaitForSummary(key, 10000);
+    REQUIRE(s.summaryId > 0);
+    CHECK_EQ(s.method, std::string("title"));
+    CHECK_EQ(s.brief, std::string("Chat with Alice Smith and Bob Jones in Microsoft Teams"));
+    CHECK(!Has(s.detailed, "Team chat"));                       // what the window showed, not what the app is
+    // Its text arrives. Without the model nothing is written: a window's text is never stored, not even as an excerpt.
+    AppText t;
+    t.subjectKey = key;
+    t.episodeId = "focus-e1";
+    t.windowTitle = chat.windowTitle;
+    t.text = L"Alice Smith: the launch review moves to Friday. Bob Jones: I will bring the budget sheet and the vendor quotes "
+             L"for the review, and Alice will book the large meeting room.";
+    t.capturedMs = wt::NowMs();
+    f.engine.SubmitAppText(t);
+    Sleep(3000);
+    REQUIRE(f.Barrier());
+    SubjectInfo after;
+    REQUIRE(f.store.GetSubject(key, after));
+    CHECK_EQ(after.summaryId, s.summaryId);
+    CHECK_EQ(Count(f, "SELECT COUNT(*) FROM subject_summary WHERE brief LIKE '%vendor quotes%' OR detailed LIKE '%vendor quotes%';"),
+             (int64_t)0);
+    // A window that names nothing but the app keeps the app's catalog summary.
+    f.store.RecordFocus(TeamsWindow(L"Microsoft Teams", 15, now - 19000, now - 1000, "focus-e2"));
+    const SubjectInfo app = f.WaitForSummary(StoreUtil::AppEntityKey(kTeams, L""), 10000);
+    CHECK_EQ(app.method, std::string("catalog"));
+    // Text for a window whose subject never appears (the person left within seconds) is dropped, not kept.
+    AppText stray = t;
+    stray.subjectKey = StoreUtil::AppEntityKey(kTeams, L"") + "#chat | nobody";
+    f.engine.SubmitAppText(stray);
+    Sleep(1500);
+    SubjectInfo none;
+    CHECK(!f.store.GetSubject(stray.subjectKey, none));
+}
+
+TEST(Engine, UnchangedItemsAreUsedAgainWithoutNewSummaries)
+{
+    EngineFixture f;
+    REQUIRE(f.open);
+    const std::wstring url = L"https://example.org/guides/tides";
+    BrowseEventRecord b;
+    b.browser = L"msedge.exe";
+    b.url = url;
+    b.host = L"example.org";
+    b.title = L"Reading tide tables";
+    f.store.RecordBrowse(b);
+    REQUIRE(f.Barrier());
+    PageText page;
+    page.url = url;
+    page.title = b.title;
+    page.host = b.host;
+    page.text = L"Tide tables list the times and heights of high and low water for a harbor. Spring tides follow new and full "
+                L"moons; neap tides follow the quarter moons. Updated 3 min ago.";
+    page.capturedMs = wt::NowMs();
+    f.engine.SubmitPageText(page);
+    const std::string key = StoreUtil::WebEntityKey(url, L"", L"Reading tide tables");
+    const SubjectInfo first = f.WaitForSummary(key);
+    REQUIRE(first.summaryId > 0);
+    // The same page again (only a clock changed): its summary is used again.
+    page.text = L"Tide tables list the times and heights of high and low water for a harbor. Spring tides follow new and full "
+                L"moons; neap tides follow the quarter moons. Updated 41 min ago.";
+    page.capturedMs = wt::NowMs();
+    f.engine.SubmitPageText(page);
+    const ULONGLONG until = GetTickCount64() + 20000;
+    while (f.engine.GetStatus().reused == 0 && GetTickCount64() < until) Sleep(100);
+    CHECK(f.engine.GetStatus().reused >= 1);
+    REQUIRE(f.Barrier());
+    SubjectInfo again;
+    REQUIRE(f.store.GetSubject(key, again));
+    CHECK_EQ(again.summaryId, first.summaryId);
+    CHECK_EQ(Count(f, "SELECT COUNT(*) FROM subject_summary;"), (int64_t)1);
+}
+
+TEST(Engine, ASecondTriggerWhileSummarizingNeverWritesASecondSummary)
+{
+    // Summary writes are batched by the store; the next job must see the summary just written, or a second trigger for
+    // the same item (a focus checkpoint while the open is being summarized) summarizes it again.
+    EngineFixture f;
+    REQUIRE(f.open);
+    const std::wstring doc = Fx(L"marketing-budget-review.docx");
+    f.store.RecordFile(Open(doc));
+    // Once the engine is working on it (or has just finished), it is triggered twice more.
+    const ULONGLONG until = GetTickCount64() + 20000;
+    SubjectInfo s;
+    while (GetTickCount64() < until && f.engine.GetStatus().currentJob.find("marketing-budget-review") == std::string::npos &&
+           !(f.store.GetSubject(EntityKey::FileKey(doc), s) && s.summaryId))
+        Sleep(5);
+    f.store.RecordFile(Open(doc));
+    f.store.RecordFile(Open(doc));
+    REQUIRE(f.WaitForSummary(EntityKey::FileKey(doc)).summaryId > 0);
+    Sleep(3000);
+    REQUIRE(f.Barrier());
+    CHECK_EQ(Count(f, "SELECT COUNT(*) FROM subject_summary;"), (int64_t)1);
+}
+
+TEST(Engine, AnEarlierOverviewIsShownWhileANewerOneIsWritten)
+{
+    EngineFixture f;
+    REQUIRE(f.open);
+    const int64_t now = wt::NowMs();
+    const std::wstring doc = Fx(L"hiring-meeting-notes.txt");
+    f.store.RecordFile(Open(doc, now - 600000));
+    REQUIRE(f.WaitForSummary(EntityKey::FileKey(doc)).summaryId > 0);
+    // The model wrote an overview of the last half hour a minute ago, for slightly different items. (Half an hour: the
+    // engine's hourly digest of the last clock hour may hold these very items, and a same-items answer is a cache hit.)
+    ContextSummaryRow row;
+    row.startMs = now - 1860000;
+    row.endMs = now - 60000;
+    row.scope = "all";
+    row.kind = "window";
+    row.signature = "earlier-items";
+    row.brief = "Planned the interview loop for the data engineer role.";
+    row.detailed = "Worked on hiring notes for a data engineer and agreed the interview loop.";
+    row.method = "model";
+    row.model = "qwen3.5-2b";
+    row.itemCount = 1;
+    REQUIRE(f.store.WriteContextSummary(row) > 0);
+    ContextSummaryRow found;
+    REQUIRE(f.store.FindRecentContextSummary("all", 1800000, now - 450000, now + 60000, found));
+    CHECK_EQ(found.brief, row.brief);
+    SummaryEngine::ContextRequest r;
+    r.startMs = now - 1800000;
+    r.endMs = now;
+    const SummaryEngine::ContextResult c = f.engine.GetContext(r);
+    CHECK_EQ(c.status, std::string("ready"));
+    CHECK(!c.cached);
+    CHECK(c.stale);                                             // shown instead of the assembled text...
+    CHECK_EQ(c.brief, row.brief);
+    CHECK_EQ(c.method, std::string("model"));
+    CHECK(c.generatedMs > 0);
+    // ...and asking again soon after neither rewrites it again nor falls back to the assembled text.
+    const SummaryEngine::ContextResult c2 = f.engine.GetContext(r);
+    CHECK(c2.stale);
+    CHECK_EQ(c2.brief, row.brief);
+    // An overview of a period of another length never stands in.
+    SummaryEngine::ContextRequest day;
+    day.startMs = now - 86400000;
+    day.endMs = now;
+    CHECK(!f.engine.GetContext(day).stale);
+}
+
+TEST(Engine, AnOverviewOfAnEarlierPeriodIsItsOwn)
+{
+    // While the overview of the last half hour is being written, a caller asking about the same half hour yesterday is
+    // never handed that one: rewrites of a period that ends now are limited, but an earlier period gets its own overview.
+    // (Half hours: the engine's hourly digest of the last clock hour may hold the same items - a valid cache hit.)
+    EngineFixture f(SummaryEngine::Config(), false);
+    REQUIRE(f.open);
+    auto gate = std::make_shared<JobGate>();
+    SummaryEngineTestAccess::BeforeEachJob(f.engine, [gate] { gate->Hold(); });
+    ReleaseOnExit releaseOnExit{ gate };
+    f.engine.Start(&f.store, f.Configure(SummaryEngine::Config()));
+    const int64_t now = wt::NowMs();
+    const int64_t dayAgo = now - 86400000;
+    const std::wstring yesterday = Fx(L"hiring-meeting-notes.txt"), today = Fx(L"tidewater-release-notes.md");
+    f.store.RecordFile(Open(yesterday, dayAgo - 900000));
+    f.store.RecordFile(Open(today, now - 600000));
+    REQUIRE(f.WaitForSummary(EntityKey::FileKey(yesterday)).summaryId > 0);
+    REQUIRE(f.WaitForSummary(EntityKey::FileKey(today)).summaryId > 0);
+    ContextSummaryRow row;                                       // written yesterday, for slightly different items
+    row.startMs = dayAgo - 1800000;
+    row.endMs = dayAgo;
+    row.scope = "all";
+    row.kind = "window";
+    row.signature = "yesterday-earlier-items";
+    row.brief = "Planned the interview loop for the data engineer role.";
+    row.detailed = "Worked on hiring notes for a data engineer and agreed the interview loop.";
+    row.method = "model";
+    row.model = "qwen3.5-2b";
+    row.itemCount = 1;
+    REQUIRE(f.store.WriteContextSummary(row) > 0);
+    // The last half hour's overview is queued; the engine is held before its next job, so it stays unfinished.
+    gate->armed = true;
+    SummaryEngine::ContextRequest lastHalfHour;
+    lastHalfHour.startMs = now - 1800000;
+    lastHalfHour.endMs = now;
+    CHECK_EQ(f.engine.GetContext(lastHalfHour).status, std::string("pending"));
+    REQUIRE(WaitForSingleObject(gate->entered, 30000) == WAIT_OBJECT_0);
+    const size_t queuedBefore = f.engine.GetStatus().queuedContext;
+    SummaryEngine::ContextRequest yesterdaysHalfHour;
+    yesterdaysHalfHour.startMs = dayAgo - 1800000;
+    yesterdaysHalfHour.endMs = dayAgo;
+    const SummaryEngine::ContextResult c = f.engine.GetContext(yesterdaysHalfHour);
+    CHECK_EQ(c.status, std::string("ready"));
+    CHECK(c.stale);
+    CHECK_EQ(c.brief, row.brief);                                // its own period's overview stands in...
+    CHECK(c.updating);
+    CHECK_EQ(f.engine.GetStatus().queuedContext, queuedBefore + 1);   // ...while its own is written
+}
+
+TEST(Engine, WithholdingADocumentKeepsOtherCapturedTextQueued)
+{
+    // Captured page text waits in memory for its turn. Withholding a protected document deletes what is known about that
+    // document only: the page is still summarized from its text.
+    EngineFixture f(SummaryEngine::Config(), false);
+    REQUIRE(f.open);
+    auto gate = std::make_shared<JobGate>();
+    SummaryEngineTestAccess::BeforeEachJob(f.engine, [gate] { gate->Hold(); });
+    ReleaseOnExit releaseOnExit{ gate };
+    f.engine.Start(&f.store, f.Configure(SummaryEngine::Config()));
+    const int64_t now = wt::NowMs();
+    const std::wstring doc = Fx(L"hiring-meeting-notes.txt");
+    f.store.RecordFile(Open(doc, now - 600000));
+    REQUIRE(f.WaitForSummary(EntityKey::FileKey(doc)).summaryId > 0);
+    const std::wstring url = L"https://example.org/guides/beekeeping";
+    BrowseEventRecord b;
+    b.browser = L"msedge.exe";
+    b.url = url;
+    b.host = L"example.org";
+    b.title = L"Beekeeping for beginners";
+    f.store.RecordBrowse(b);
+    REQUIRE(f.Barrier());
+    // Hold the engine on an overview, so the page text waits in the queue behind it.
+    gate->armed = true;
+    SummaryEngine::ContextRequest r;
+    r.startMs = now - 1800000;
+    r.endMs = now;
+    f.engine.GetContext(r);
+    REQUIRE(WaitForSingleObject(gate->entered, 30000) == WAIT_OBJECT_0);
+    PageText page;
+    page.url = url;
+    page.title = b.title;
+    page.host = b.host;
+    page.browser = b.browser;
+    page.text = L"A first hive needs a sunny, sheltered spot and a water source nearby. Inspect the frames every week in spring, "
+                L"watch for queen cells, and leave enough honey for the bees to overwinter.";
+    page.capturedMs = wt::NowMs();
+    f.engine.SubmitPageText(page);
+    int64_t rows = 0;
+    REQUIRE(f.store.Withhold(EntityKey::FileKey(f.dir.File(L"Offer letter.docx")), "password_protected", rows));
+    SetEvent(gate->release);
+    const SubjectInfo s = f.WaitForSummary(StoreUtil::WebEntityKey(url, L"", b.title), 20000);
+    REQUIRE(s.summaryId > 0);
+    CHECK_EQ(s.source, std::string("uia"));                     // from the page's text, not its title
+    CHECK(Has(s.detailed, "hive"));
 }
 
 TEST(Engine, KnownAppsUseTheCatalogAndOthersTheirVersionInformation)

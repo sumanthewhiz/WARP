@@ -42,8 +42,10 @@ struct WarpSettings
     bool        summarizeImages       = true;
     bool        summarizeWebPages     = true;
     bool        summarizeApps         = true;
+    bool        summarizeAppContent   = true;   // read and summarize what app windows show (else their titles only)
     int         maxDocumentChars      = 3000;   // characters of a document given to the model (500..16000)
     int         webPageDwellSeconds   = 10;     // foreground time before a page's text is read (3..600)
+    int         appContentDwellSeconds = 15;    // active time on an app window before its text is read (10..600)
     int         contextRefreshMinutes = 15;     // background refresh of the current context (0 = off)
     int         modelIdleSeconds      = 300;    // the model is unloaded after this long without work
     // --- performance ---

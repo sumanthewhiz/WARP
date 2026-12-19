@@ -1,7 +1,8 @@
-// The real model (llama.cpp + Qwen3.5) end to end through the engine: documents, images and pages
-// get model summaries that mention what the item is about; instructions and secrets inside content
-// never reach a summary; context summaries are written from the item summaries; work is cancellable;
-// and inference runs in a low-integrity worker on one processor. Uses the 0.8B model for speed
+// The real model (llama.cpp + Qwen3.5) end to end through the engine: documents, images, pages and app
+// windows get model summaries that mention what the item is about (an app window: what it showed, not
+// what the app is); instructions and secrets inside content never reach a summary; context summaries are
+// written from the item summaries; work is cancellable; and inference runs in a low-integrity worker on
+// one processor. Uses the 0.8B model for speed
 // (WARP_TEST_MODEL=qwen3.5-2b selects the default model). Skipped without a runtime and models.
 #include "WarpTests.h"
 
@@ -200,6 +201,118 @@ TEST(Model, PageTextBecomesAPageSummary)
     CHECK_EQ(s.source, std::string("uia"));
     CHECK(Lower(s.brief + s.detailed).find("compost") != std::string::npos);
     CHECK(Lower(s.brief + s.detailed).find("cookie") == std::string::npos);
+}
+
+namespace
+{
+    const std::wstring kTeams = L"C:\\Program Files\\WindowsApps\\MSTeams_25.1.0.0_arm64__8wekyb3d8bbwe\\ms-teams.exe";
+
+    // Waits until the subject's current summary was written by the model.
+    SubjectInfo WaitForModel(ActivityStore& store, const std::string& key, DWORD timeoutMs)
+    {
+        const ULONGLONG until = GetTickCount64() + timeoutMs;
+        SubjectInfo s;
+        while (GetTickCount64() < until)
+        {
+            if (store.GetSubject(key, s) && s.method == "model") return s;
+            Sleep(250);
+        }
+        store.GetSubject(key, s);
+        return s;
+    }
+
+    const wchar_t* const kChatText =
+        L"Alice Smith 10:02\nCan we move the Contoso launch review to Friday? The vendor quotes are not in yet.\n"
+        L"Bob Jones 10:04\nFriday works. I will bring the updated budget sheet and the two vendor quotes.\n"
+        L"Alice Smith 10:05\nGreat, I will book the large meeting room and send the agenda tonight.";
+}
+
+TEST(Model, AppWindowsAreSummarizedFromWhatTheyShowed)
+{
+    const std::wstring appDir = wt::RequireModels();
+    ModelFixture f(appDir);
+    REQUIRE(f.open);
+    const int64_t now = wt::NowMs();
+    FocusEventRecord chat;
+    chat.exePath = kTeams;
+    chat.exeName = L"ms-teams.exe";
+    chat.windowTitle = L"Chat | Alice Smith, Bob Jones | Microsoft Teams";
+    chat.startMs = now - 90000;
+    chat.endMs = now - 30000;
+    chat.activeSecs = 50;
+    chat.ctx.evidence.episodeId = "focus-model-chat";
+    chat.ctx.evidence.revision = 1;
+    f.store.RecordFocus(chat);
+    const std::string key = StoreUtil::AppEntityKey(kTeams, L"") + "#chat | alice smith, bob jones";
+    REQUIRE(f.WaitForSummary(key, 60000).method == "title");
+    AppText t;
+    t.subjectKey = key;
+    t.episodeId = "focus-model-chat";
+    t.windowTitle = chat.windowTitle;
+    t.text = kChatText;
+    t.capturedMs = wt::NowMs();
+    f.engine.SubmitAppText(t);
+    const SubjectInfo s = WaitForModel(f.store, key, 600000);
+    std::printf("    chat window [%s/%s]\n      brief: %s\n      detailed: %s\n", s.method.c_str(), s.source.c_str(), s.brief.c_str(),
+                s.detailed.c_str());
+    CHECK_EQ(s.method, std::string("model"));
+    CHECK_EQ(s.source, std::string("uia"));
+    const std::string text = Lower(s.brief + " " + s.detailed);
+    CHECK(text.find("friday") != std::string::npos || text.find("launch") != std::string::npos ||
+          text.find("vendor") != std::string::npos || text.find("budget") != std::string::npos);
+    CHECK(text.find("team chat, meetings") == std::string::npos);           // not the app's catalog description
+    // The same window again: its summary is used again without the model.
+    const uint64_t reused = f.engine.GetStatus().reused;
+    t.capturedMs = wt::NowMs();
+    f.engine.SubmitAppText(t);
+    const ULONGLONG until = GetTickCount64() + 60000;
+    while (f.engine.GetStatus().reused == reused && GetTickCount64() < until) Sleep(100);
+    CHECK(f.engine.GetStatus().reused > reused);
+    SubjectInfo again;
+    REQUIRE(f.store.GetSubject(key, again));
+    CHECK_EQ(again.summaryId, s.summaryId);
+}
+
+TEST(Model, AnAppWhoseTitleNamesOnlyItselfKeepsItsSummaryAndTheVisitGetsWhatItShowed)
+{
+    const std::wstring appDir = wt::RequireModels();
+    ModelFixture f(appDir);
+    REQUIRE(f.open);
+    const int64_t now = wt::NowMs() / 1000 * 1000;
+    FocusEventRecord visit;
+    visit.exePath = kTeams;
+    visit.exeName = L"ms-teams.exe";
+    visit.windowTitle = L"Microsoft Teams";
+    visit.startMs = now - 90000;
+    visit.endMs = now - 30000;
+    visit.activeSecs = 50;
+    visit.ctx.evidence.episodeId = "focus-model-bare";
+    visit.ctx.evidence.revision = 1;
+    f.store.RecordFocus(visit);
+    const std::string key = StoreUtil::AppEntityKey(kTeams, L"");
+    const SubjectInfo app = f.WaitForSummary(key, 60000);
+    REQUIRE(app.method == "catalog");
+    AppText t;
+    t.subjectKey = key;
+    t.episodeId = "focus-model-bare";
+    t.windowTitle = visit.windowTitle;
+    t.text = kChatText;
+    t.capturedMs = wt::NowMs();
+    f.engine.SubmitAppText(t);
+    const ULONGLONG until = GetTickCount64() + 600000;
+    std::string brief, method;
+    while (GetTickCount64() < until && method != "model")
+    {
+        for (const ActivityItem& a : f.store.QueryActivity(now - 120000, now, SUBJECT_APP, 10))
+            if (a.startMs == now - 90000) { brief = a.brief; method = a.method; }
+        if (method != "model") Sleep(500);
+    }
+    std::printf("    the visit [%s]: %s\n", method.c_str(), brief.c_str());
+    CHECK_EQ(method, std::string("model"));
+    SubjectInfo after;
+    REQUIRE(f.store.GetSubject(key, after));
+    CHECK_EQ(after.summaryId, app.summaryId);                               // the app keeps its catalog summary
+    CHECK_EQ(after.method, std::string("catalog"));
 }
 
 TEST(Model, ContextSummariesAreWrittenFromTheItemSummaries)

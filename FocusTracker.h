@@ -50,8 +50,9 @@ public:
         std::wstring exeName;
         std::wstring exePath;
         std::wstring windowTitle;
-        int          durationSoFarSecs = 0;
-        int          activeSecsSoFar = 0;
+        int          durationSoFarSecs = 0; // since the last checkpoint (rows are checkpointed every 30 s)
+        int          activeSecsSoFar = 0;   // since the last checkpoint
+        int          episodeActiveSecs = 0; // over the whole focus episode, across its checkpoints
         int          passiveSecsSoFar = 0;
         int          idleSecsSoFar = 0;
         int          unknownSecsSoFar = 0;
@@ -63,6 +64,11 @@ public:
         std::string  docResolution;
         std::string  episodeId;
         double       confidence = 1;
+        HWND         hwnd = nullptr;        // top-level window of the session
+        DWORD        pid = 0;
+        std::wstring windowClass;
+        bool         redacted = false;      // private / excluded content (or a document in an excluded folder):
+                                            // never read what the window shows
     };
 
     FocusTracker();
@@ -99,6 +105,7 @@ private:
         double       idleSecs = 0.0;
         double       passiveSecs = 0.0;
         double       unknownSecs = 0.0;
+        int          episodeActiveBase = 0; // active seconds of the episode's rows already checkpointed
         EventContext ctx;                   // captured at START (APP-6)
         DocInfo      doc;
         bool         docResolved = false;

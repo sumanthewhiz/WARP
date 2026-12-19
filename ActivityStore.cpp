@@ -188,8 +188,27 @@ namespace
         "source_pid INTEGER, source_exe TEXT, foreground_pid INTEGER, foreground_exe TEXT, ms_since_input INTEGER, "
         "parent_pid INTEGER, parent_exe TEXT, created_window_ms INTEGER, confidence REAL DEFAULT 1.0, ";
 
-    // Schema v6, created fresh (older databases are archived, never migrated).
-    std::vector<std::string> SchemaV6()
+    // Documents that are never recorded (password-protected / encrypted): hashes of their subject keys and of their
+    // names without the extension (to recognize window titles that name them).
+    const char* const kWithheldTable =
+        "CREATE TABLE withheld (key_hash TEXT PRIMARY KEY, reason TEXT NOT NULL, since_ms INTEGER NOT NULL, "
+        "name_hash TEXT NOT NULL DEFAULT '') WITHOUT ROWID;";
+
+    // "size:mtime" fingerprints of documents and images carry the FILETIME in hex: UTC milliseconds, 0 if none.
+    int64_t FingerprintModifiedMs(const std::string& fingerprint)
+    {
+        const size_t colon = fingerprint.find(':');
+        if (colon == std::string::npos || colon == 0) return 0;
+        const size_t end = fingerprint.find(':', colon + 1);
+        const std::string hex = fingerprint.substr(colon + 1, end == std::string::npos ? std::string::npos : end - colon - 1);
+        if (hex.empty() || hex.size() > 16 || hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return 0;
+        const uint64_t ft = std::stoull(hex, nullptr, 16);
+        const uint64_t epoch = 116444736000000000ULL;        // 1601-01-01 to 1970-01-01 in 100 ns units
+        return ft > epoch ? (int64_t)((ft - epoch) / 10000) : 0;
+    }
+
+    // Schema v7, created fresh. A v6 database is migrated in place (MigrateV6); anything older is archived.
+    std::vector<std::string> SchemaV7()
     {
         std::vector<std::string> s;
         s.push_back("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;");
@@ -286,7 +305,7 @@ namespace
         s.push_back("CREATE TABLE subject (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, display TEXT NOT NULL, "
             "locator TEXT, host TEXT, aumid TEXT, first_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL, current_summary_id INTEGER, "
             "state TEXT NOT NULL DEFAULT 'pending', state_detail TEXT, attempts INTEGER NOT NULL DEFAULT 0, "
-            "next_attempt_ms INTEGER NOT NULL DEFAULT 0, fingerprint TEXT, change_seq INTEGER NOT NULL DEFAULT 0);");
+            "next_attempt_ms INTEGER NOT NULL DEFAULT 0, fingerprint TEXT, change_seq INTEGER NOT NULL DEFAULT 0, context TEXT);");
         s.push_back("CREATE INDEX idx_subject_last ON subject(last_ms);");
         s.push_back("CREATE INDEX idx_subject_kind_last ON subject(kind, last_ms);");
         s.push_back("CREATE INDEX idx_subject_state ON subject(state, next_attempt_ms);");
@@ -294,7 +313,7 @@ namespace
         s.push_back("CREATE TABLE subject_summary (id INTEGER PRIMARY KEY AUTOINCREMENT, subject_id INTEGER NOT NULL, brief TEXT NOT NULL, "
             "detailed TEXT NOT NULL, method TEXT NOT NULL, source TEXT, model TEXT, prompt_version INTEGER, fingerprint TEXT, "
             "content_hash TEXT, input_chars INTEGER, truncated INTEGER NOT NULL DEFAULT 0, trigger_ms INTEGER NOT NULL, "
-            "created_ms INTEGER NOT NULL, duration_ms INTEGER, stats TEXT);");
+            "created_ms INTEGER NOT NULL, duration_ms INTEGER, stats TEXT, source_modified_ms INTEGER, content_sketch TEXT);");
         s.push_back("CREATE INDEX idx_summary_subject ON subject_summary(subject_id, id);");
         s.push_back("CREATE TABLE context_summary (id INTEGER PRIMARY KEY AUTOINCREMENT, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, "
             "scope TEXT NOT NULL, kind TEXT NOT NULL, signature TEXT NOT NULL, brief TEXT NOT NULL, detailed TEXT NOT NULL, "
@@ -307,6 +326,7 @@ namespace
         s.push_back("CREATE INDEX idx_context_subject ON context_summary_subject(subject_id);");
         s.push_back("CREATE TRIGGER context_delete AFTER DELETE ON context_summary BEGIN "
             "DELETE FROM context_summary_subject WHERE context_id=old.id; END;");
+        s.push_back(kWithheldTable);
         return s;
     }
 
@@ -439,7 +459,7 @@ bool ActivityStore::CreateSchema()
         WARP_LOG_ERROR("store", "schema BEGIN failed: %s", err.c_str());
         return false;
     }
-    for (const std::string& sql : SchemaV6())
+    for (const std::string& sql : SchemaV7())
     {
         if (!Exec(m_wdb, sql.c_str(), &err))
         {
@@ -465,12 +485,63 @@ bool ActivityStore::CreateSchema()
     return true;
 }
 
+bool ActivityStore::MigrateV6()
+{
+    std::string err;
+    if (!Exec(m_wdb, "BEGIN IMMEDIATE;", &err)) { WARP_LOG_ERROR("store", "v7 migration BEGIN failed: %s", err.c_str()); return false; }
+    static const char* const kSteps[] = {
+        "ALTER TABLE subject ADD COLUMN context TEXT;",
+        "ALTER TABLE subject_summary ADD COLUMN source_modified_ms INTEGER;",
+        "ALTER TABLE subject_summary ADD COLUMN content_sketch TEXT;",
+    };
+    bool ok = true;
+    for (const char* sql : kSteps) ok = ok && Exec(m_wdb, sql, &err);
+    ok = ok && Exec(m_wdb, kWithheldTable, &err);
+    if (ok)
+    {
+        // The file version each existing document / image summary was written from.
+        std::vector<std::pair<int64_t, int64_t>> modified;
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(m_wdb, "SELECT m.id, m.fingerprint FROM subject_summary m JOIN subject s ON s.id = m.subject_id "
+                                      "WHERE s.kind IN ('document', 'image');", -1, &st, nullptr) == SQLITE_OK)
+        {
+            while (sqlite3_step(st) == SQLITE_ROW)
+            {
+                const int64_t ms = FingerprintModifiedMs(ColU(st, 1));
+                if (ms > 0) modified.emplace_back(sqlite3_column_int64(st, 0), ms);
+            }
+            sqlite3_finalize(st);
+        }
+        if (sqlite3_prepare_v2(m_wdb, "UPDATE subject_summary SET source_modified_ms = ?2 WHERE id = ?1;", -1, &st, nullptr) == SQLITE_OK)
+        {
+            for (const auto& m : modified)
+            {
+                sqlite3_reset(st);
+                sqlite3_bind_int64(st, 1, m.first);
+                sqlite3_bind_int64(st, 2, m.second);
+                ok = ok && sqlite3_step(st) == SQLITE_DONE;
+            }
+            sqlite3_finalize(st);
+        }
+    }
+    ok = ok && Exec(m_wdb, ("PRAGMA user_version = " + std::to_string(kStoreSchemaVersion) + ";").c_str(), &err) && Exec(m_wdb, "COMMIT;", &err);
+    if (!ok)
+    {
+        WARP_LOG_ERROR("store", "v7 migration failed: %s", err.c_str());
+        Exec(m_wdb, "ROLLBACK;");
+        return false;
+    }
+    WARP_LOG_INFO("store", "schema v6 database migrated to v7 in place");
+    return true;
+}
+
 bool ActivityStore::PrepareSchema()
 {
     const int64_t version = QueryInt(m_wdb, "PRAGMA user_version;", 0);
     if (version == kStoreSchemaVersion) return true;
     const int64_t tables = QueryInt(m_wdb, "SELECT COUNT(*) FROM sqlite_master WHERE type='table';", 0);
     if (version == 0 && tables == 0) return CreateSchema();
+    if (version == 6) return MigrateV6();
     // A database written by an older (or newer) WARP: keep it aside, untouched, and start fresh.
     sqlite3_close(m_wdb);
     m_wdb = nullptr;
@@ -503,7 +574,11 @@ bool ActivityStore::Open(const std::wstring& dbPath)
         if (!OpenConnection(&m_wdb, true))
             return false;
     }
-    if (!CheckIntegrityOrQuarantine())
+    // A database of an older WARP that is only archived is never read: no integrity check (minutes on a
+    // large WARP 6 file) - it is moved aside untouched.
+    const int64_t onDiskVersion = QueryInt(m_wdb, "PRAGMA user_version;", 0);
+    const bool archiveOnly = onDiskVersion != 0 && onDiskVersion != kStoreSchemaVersion && onDiskVersion != 6;
+    if (!archiveOnly && !CheckIntegrityOrQuarantine())
         return false;
     if (!PrepareSchema())
     {
@@ -530,6 +605,7 @@ bool ActivityStore::Open(const std::wstring& dbPath)
     m_committedSeq = m_seq.load();
     m_ftsAvailable = QueryText(m_wdb, "SELECT value FROM meta WHERE key = 'fts_available';") == "1";
     LoadFloors();
+    LoadWithheld();
     {
         std::lock_guard<std::mutex> lk(m_statsMtx);
         m_stats.schemaVersion = (int)QueryInt(m_wdb, "PRAGMA user_version;", 0);
@@ -547,9 +623,23 @@ bool ActivityStore::Open(const std::wstring& dbPath)
     m_ctx.m_seq = &m_seq;
     m_open = true;
     m_writer = std::thread(&ActivityStore::WriterLoop, this);
-    WARP_LOG_INFO("store", "opened %s (schema v%d, change_seq=%lld, readers=%d, fts=%d)",
+    WARP_LOG_INFO("store", "opened %s (schema v%d, change_seq=%lld, readers=%d, fts=%d, withheld=%zu)",
                   W2U(m_path).c_str(), (int)QueryInt(m_wdb, "PRAGMA user_version;", 0),
-                  (long long)m_seq.load(), (int)m_readers.size(), m_ftsAvailable ? 1 : 0);
+                  (long long)m_seq.load(), (int)m_readers.size(), m_ftsAvailable ? 1 : 0, WithheldCount());
+    // Documents earlier versions recorded although they are password-protected are withheld now.
+    Enqueue([this](WriterContext& w)
+    {
+        std::vector<std::string> keys;
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(w.db, "SELECT key FROM subject WHERE kind = 'document' AND state_detail = 'password protected';",
+                               -1, &st, nullptr) == SQLITE_OK)
+        {
+            while (sqlite3_step(st) == SQLITE_ROW) keys.push_back(ColU(st, 0));
+            sqlite3_finalize(st);
+        }
+        for (const std::string& k : keys) DoWithhold(w, k, "password_protected");
+        if (!keys.empty()) WARP_LOG_INFO("store", "%zu password-protected document(s) recorded earlier were removed", keys.size());
+    }, true);
     return true;
 }
 
@@ -697,6 +787,7 @@ void ActivityStore::RunBatch(std::vector<Job>& batch)
             m_resetSeq = QueryInt(m_wdb, "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'reset_seq';", 0);
             if (m_floorsDirty) { m_floors = m_floorsCommitted; m_floorsDirty = false; }
             m_batchSignals.clear();                  // nothing of the batch exists
+            m_episodeSummaries.clear();              // may name versions that were rolled back
             for (IWriterSink* s : m_sinks) s->OnRollback(m_ctx);
             std::lock_guard<std::mutex> lk(m_statsMtx);
             ++m_stats.writeErrors;
@@ -770,6 +861,7 @@ void ActivityStore::RunBatch(std::vector<Job>& batch)
             Exec(m_wdb, "RELEASE job;");
             m_evidenceDirty = evidenceDirtyBefore;
             m_purgeDirty = purgeDirtyBefore;
+            m_episodeSummaries.clear();
             for (IWriterSink* s : m_sinks) s->OnRollback(m_ctx);
             ++failedJobs;
         }
@@ -1060,12 +1152,24 @@ bool ActivityStore::RecordFile(FileEventRecord r)
 {
     Evidence::Prepare(r.ctx.evidence);
     if (r.ctx.evidence.replayed) r.presence = "unknown";
+    // Password-protected and encrypted documents are never recorded: known ones are dropped here, and an
+    // encrypted Office file seen for the first time is withheld before anything about it is written.
+    if (!r.isDir)
+    {
+        if (IsWithheld(EntityKey::FileKey(r.path)) || (!r.oldPath.empty() && IsWithheld(EntityKey::FileKey(r.oldPath)))) return true;
+        if (r.action != L"DELETE" && LooksProtected(r.path))
+        {
+            const std::string key = EntityKey::FileKey(r.path);
+            return Enqueue([this, key](WriterContext& w) { DoWithhold(w, key, "encrypted_package"); }, true);
+        }
+    }
     return EnqueueRecord([this, r = std::move(r)](WriterContext& w)
     {
         sqlite3_stmt* st = w.Stmt(kInsFile);
         if (!st) return;
         int64_t ms = EffectiveMs(r.eventMs, w.nowMs);
         const std::string key = EntityKey::FileKey(r.path);
+        if (!r.isDir && IsWithheld(key)) return;   // withheld after this record was queued
         if (!m_floors.empty())
         {
             RecordIds ids;
@@ -1259,16 +1363,37 @@ bool ActivityStore::RecordBrowse(BrowseEventRecord r)
 bool ActivityStore::RecordFocus(FocusEventRecord r)
 {
     Evidence::Prepare(r.ctx.evidence);
+    // Time spent in a password-protected or encrypted document is not recorded at all (not even as the app).
+    if (r.docType == "file" && !r.docKey.empty())
+    {
+        if (IsWithheld(r.docKey)) return true;
+        if (!r.docDisplay.empty() && LooksProtected(r.docDisplay))
+        {
+            const std::string key = r.docKey;
+            return Enqueue([this, key](WriterContext& w) { DoWithhold(w, key, "encrypted_package"); }, true);
+        }
+    }
+    // A window not matched to its file whose title names a withheld document.
+    if (r.docKey.empty() && IsWithheldTitle(r.exeName, r.windowTitle)) return true;
     return EnqueueRecord([this, r = std::move(r)](WriterContext& w)
     {
         auto insert = [this, &w](FocusEventRecord f, int64_t startMs, int64_t endMs)
         {
+            if (f.docType == "file" && !f.docKey.empty() && IsWithheld(f.docKey)) return;
+            int64_t priorActiveMs = 0;      // active time of the episode's earlier rows
+            bool priorRows = false;
             if (!f.ctx.evidence.episodeId.empty())
             {
-                auto previous = w.Stmt("SELECT MAX(end_ms) FROM activity_episode WHERE episode_id=?1");
+                auto previous = w.Stmt("SELECT MAX(end_ms), COALESCE(SUM(MAX(COALESCE(active_ms, 0), 0)), 0), COUNT(*) "
+                                       "FROM activity_episode WHERE episode_id=?1");
                 BindText(previous, 1, f.ctx.evidence.episodeId);
                 int64_t prior = 0;
-                if (sqlite3_step(previous) == SQLITE_ROW) prior = sqlite3_column_int64(previous, 0);
+                if (sqlite3_step(previous) == SQLITE_ROW)
+                {
+                    prior = sqlite3_column_int64(previous, 0);
+                    priorActiveMs = sqlite3_column_int64(previous, 1);
+                    priorRows = sqlite3_column_int64(previous, 2) > 0;
+                }
                 sqlite3_reset(previous);
                 if (prior > startMs)
                 {
@@ -1289,16 +1414,20 @@ bool ActivityStore::RecordFocus(FocusEventRecord r)
             remaining -= f.passiveSecs;
             f.idleSecs = (std::max)(0, (std::min)(remaining, f.idleSecs));
             f.unknownSecs = remaining - f.idleSecs;
-            if (f.docResolution == "ambiguous" || f.docResolution == "withheld" || f.ctx.evidence.redaction != "none")
+            if (f.docResolution == "ambiguous" || f.docResolution == "withheld" || f.docResolution == "excluded" ||
+                f.ctx.evidence.redaction != "none")
             {
                 f.docKey.clear();
                 f.docDisplay.clear();
                 f.docType.clear();
-                if (f.docResolution == "withheld" || f.ctx.evidence.redaction != "none") f.windowTitle.clear();
+                if (f.docResolution != "ambiguous" || f.ctx.evidence.redaction != "none") f.windowTitle.clear();
             }
+            if (f.docKey.empty() && IsWithheldTitle(f.exeName, f.windowTitle)) return;   // withheld after it was queued
 
-            // Subject: the resolved document / image / page, else the app itself.
+            // Subject: the resolved document / image / page; else the window, when its title names what it shows (a chat,
+            // a folder, a message) and the episode has had some attention; else the app itself.
             SubjectSignal sig;
+            bool windowSubject = false;
             if (!f.docKey.empty() && f.docType == "file")
             {
                 sig.subject = SubjectForFile(f.docDisplay.empty() ? EntityKey::FromUtf8(f.docKey) : f.docDisplay, false);
@@ -1311,10 +1440,25 @@ bool ActivityStore::RecordFocus(FocusEventRecord r)
                 sig.subject.locator = f.docDisplay;
                 sig.subject.host = EntityKey::FromUtf8(UrlHost(f.docDisplay));
             }
-            if (sig.subject.kind.empty()) sig.subject = SubjectForApp(f.exePath, f.aumid, f.exeName);
+            const int64_t episodeActiveSecs = priorActiveMs / 1000 + (std::max)(0, f.activeSecs);
+            if (sig.subject.kind.empty())
+            {
+                sig.subject = SubjectForApp(f.exePath, f.aumid, f.exeName);
+                if (!sig.subject.kind.empty() && f.ctx.evidence.redaction == "none" && !f.windowTitle.empty() &&
+                    episodeActiveSecs >= kAppWindowMinActiveSecs)
+                {
+                    SubjectRef window = SubjectForAppWindow(f.exePath, f.aumid, f.exeName, f.windowTitle);
+                    if (!window.kind.empty())
+                    {
+                        sig.subject = std::move(window);
+                        windowSubject = true;
+                    }
+                }
+            }
             sig.signal = SubjectSignal::Focus;
             sig.activeSecs = (std::max)(0, f.activeSecs);
-            sig.qualified = f.activeSecs >= 2 && f.ctx.evidence.redaction == "none";
+            // A window subject is qualified by its episode's attention, which this row may complete with a few seconds.
+            sig.qualified = (windowSubject || f.activeSecs >= 2) && f.ctx.evidence.redaction == "none";
             sig.eventMs = endMs;
             sig.app = f.exePath;
             int64_t summaryId = 0;
@@ -1335,6 +1479,43 @@ bool ActivityStore::RecordFocus(FocusEventRecord r)
                 }
             }
             sig.currentSummaryId = summaryId;
+            int64_t rowSummaryId = summaryId;
+            if (sig.subjectId && windowSubject && priorRows && priorActiveMs / 1000 < kAppWindowMinActiveSecs)
+            {
+                // The episode just became a window subject: its earlier rows (still under the app) move with it.
+                auto move = w.Stmt("UPDATE app_focus_activity SET subject_id = ?1, summary_id = ?2 WHERE id IN "
+                                   "(SELECT raw_id FROM activity_episode WHERE kind = 'focus' AND episode_id = ?3) "
+                                   "AND subject_id IS NOT NULL AND subject_id <> ?1;");
+                if (move)
+                {
+                    sqlite3_bind_int64(move, 1, sig.subjectId);
+                    if (summaryId) sqlite3_bind_int64(move, 2, summaryId); else sqlite3_bind_null(move, 2);
+                    BindText(move, 3, f.ctx.evidence.episodeId);
+                    if (sqlite3_step(move) != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(w.db));
+                    sqlite3_reset(move);
+                }
+            }
+            else if (sig.subjectId && sig.subject.kind == "app" && sig.subject.context.empty())
+            {
+                // An app whose title names only the app: what this episode's window showed is a version of this visit.
+                // It may have been written (or matched to an earlier visit's) before any of the episode's rows was
+                // stored; otherwise the later rows take the link of the earlier ones.
+                int64_t visit = EpisodeSummaryFor(w, f.ctx.evidence.episodeId, sig.subjectId);
+                if (!visit && priorRows)
+                {
+                    auto inherit = w.Stmt("SELECT f.summary_id FROM activity_episode e JOIN app_focus_activity f ON f.id = e.raw_id "
+                                          "JOIN subject_summary m ON m.id = f.summary_id WHERE e.episode_id = ?1 AND e.kind = 'focus' "
+                                          "AND f.subject_id = ?2 AND COALESCE(m.content_sketch, '') <> '' ORDER BY e.revision DESC LIMIT 1;");
+                    if (inherit)
+                    {
+                        BindText(inherit, 1, f.ctx.evidence.episodeId);
+                        sqlite3_bind_int64(inherit, 2, sig.subjectId);
+                        if (sqlite3_step(inherit) == SQLITE_ROW) visit = sqlite3_column_int64(inherit, 0);
+                        sqlite3_reset(inherit);
+                    }
+                }
+                if (visit) rowSummaryId = visit;
+            }
 
             sqlite3_stmt* st = w.Stmt(kInsFocus);
             if (!st) return;
@@ -1363,7 +1544,7 @@ bool ActivityStore::RecordFocus(FocusEventRecord r)
             sqlite3_bind_int(st, 30, f.unknownSecs);
             BindText(st, 31, f.docResolution);
             BindId(st, 32, sig.subjectId);
-            BindId(st, 33, summaryId);
+            BindId(st, 33, rowSummaryId);
             if (sqlite3_step(st) != SQLITE_DONE)
                 throw std::runtime_error(sqlite3_errmsg(w.db));
             const int64_t rowId = sqlite3_last_insert_rowid(w.db);
@@ -1824,6 +2005,7 @@ void ActivityStore::DoClearAll(WriterContext& w)
         if (!Exec(w.db, sql.c_str())) throw std::runtime_error(sqlite3_errmsg(w.db));
     }
     if (m_ftsAvailable && !Exec(w.db, "DELETE FROM summary_fts;")) throw std::runtime_error(sqlite3_errmsg(w.db));
+    m_episodeSummaries.clear();
     const int64_t reset = w.NextChangeSeq();
     m_resetSeq = reset;
     const std::string meta = "INSERT OR REPLACE INTO meta (key, value) VALUES ('reset_seq', '" + std::to_string(reset) + "');";
@@ -1863,7 +2045,7 @@ bool ActivityStore::ClearAll(DWORD timeoutMs)
     return true;
 }
 
-int64_t ActivityStore::DoPurge(WriterContext& w, const PurgeSpec& spec)
+int64_t ActivityStore::DoPurge(WriterContext& w, const PurgeSpec& spec, bool notifySinks)
 {
     int64_t n = 0;
     m_evidenceDirty = true;
@@ -1896,7 +2078,7 @@ int64_t ActivityStore::DoPurge(WriterContext& w, const PurgeSpec& spec)
         }
         bindRun("DELETE FROM artifact_alias WHERE artifact_id IN (SELECT artifact_id FROM artifact_alias WHERE path_key=?1)", spec.entityKey);
         for (const auto& alias : aliases)
-            if (alias != spec.entityKey) { PurgeSpec linked; linked.entityKey = alias; n += DoPurge(w, linked); }
+            if (alias != spec.entityKey) { PurgeSpec linked; linked.entityKey = alias; n += DoPurge(w, linked, notifySinks); }
 
         const std::string& k = spec.entityKey;
         n += bindRun("DELETE FROM file_activity WHERE entity_key = ?1;", k);
@@ -2053,7 +2235,8 @@ int64_t ActivityStore::DoPurge(WriterContext& w, const PurgeSpec& spec)
     PurgeSummaries(w, spec);
     if (spec.startUtc > 0 || spec.endUtc > 0) Exec(w.db, "DELETE FROM temp.purge_subjects;");
     w.NextChangeSeq();
-    for (IWriterSink* s : m_sinks) s->OnPurge(w);
+    if (notifySinks)
+        for (IWriterSink* s : m_sinks) s->OnPurge(w);
     return n;
 }
 
@@ -2144,5 +2327,6 @@ ActivityStore::Stats ActivityStore::GetStats() const
     s.resetSeq = m_resetSeq.load();
     s.rawRetentionDays = m_rawRetentionDays.load();
     s.summaryRetentionDays = m_summaryRetentionDays.load();
+    s.withheld = WithheldCount();
     return s;
 }

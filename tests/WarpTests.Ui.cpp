@@ -176,7 +176,22 @@ TEST(Ui, OverviewShowsTheBriefTheDetailAndTheItemsItIsBasedOn)
     const UiViews::Document p = UiViews::Overview(Json(pending), 3600, Clock());
     CHECK(p.pending);
     CHECK(Has(p, L"Assembled from the item summaries"));
-    CHECK(HasStyled(p, L"The model is still writing this overview", UiViews::Style::Note));
+    CHECK(HasStyled(p, L"The model is writing this overview. Until it is ready, this one is assembled from the item summaries.",
+                    UiViews::Style::Note));
+    // An overview written a little earlier stands in while a newer one is written: no "still writing", and the window
+    // waits once for the newer one.
+    std::string stale = json;
+    stale.replace(stale.find("\"pending_items\":0"), 17, "\"pending_items\":0,\"stale\":true,\"updating\":true");
+    const UiViews::Document st = UiViews::Overview(Json(stale), 3600, Clock());
+    CHECK(st.pending);
+    CHECK(Has(st, L"Written by Qwen3.5-2B at 15:35"));
+    CHECK(HasStyled(st, L"Updating with your latest activity; the newer overview appears here when it is ready.", UiViews::Style::Note));
+    CHECK(!Has(st, L"The model is writing this overview"));
+    std::string settled = json;
+    settled.replace(settled.find("\"pending_items\":0"), 17, "\"pending_items\":0,\"stale\":true,\"updating\":false");
+    const UiViews::Document sd = UiViews::Overview(Json(settled), 3600, Clock());
+    CHECK(!sd.pending);
+    CHECK(HasStyled(sd, L"Your latest activity is included at the next update.", UiViews::Style::Note));
     CHECK(Has(p, L"In detail"));
     // A preview whose detail repeats the brief says it once.
     std::string same = pending;
@@ -250,6 +265,41 @@ TEST(Ui, StatusExplainsEachPartInPlainLanguageWithItsState)
     const UiViews::Document paused = UiViews::Status(Json(StatusJson(true, false)), Clock());
     CHECK(HasStyled(paused, L"Paused until Today, 16:30", UiViews::Style::Warning));
     CHECK(HasStyled(paused, L"The one-core limit could not be applied", UiViews::Style::Problem));
+}
+
+TEST(Ui, StatusReportsWindowReadingReuseWithholdingAndCoreMoves)
+{
+    std::string json = StatusJson(false, true);
+    json.insert(json.find("\"focus_enabled\":true"), "\"app_content\":{\"enabled\":true,\"running\":true,\"dwell_seconds\":15,\"reads\":4},");
+    json.insert(json.find("\"queued\":3"), "\"reused\":9,");
+    json.insert(json.find("\"write_errors\":0"), "\"withheld\":2,");
+    json.replace(json.find("\"selection\":\"auto-efficient\"}"), 29,
+                 "\"selection\":\"auto-efficient\",\"balancing\":true,\"moves\":2,\"last_move_ms\":" + N(T - 10 * kMin) + "}");
+    const UiViews::Document d = UiViews::Status(Json(json), Clock());
+    CHECK(HasStyled(d, L"Read after 15 s on a window; 4 windows read for summaries", UiViews::Style::Good));
+    CHECK(Has(d, L"9 summaries of unchanged items used again without the model"));
+    CHECK(Has(d, L"2 protected documents are never recorded"));
+    CHECK(Has(d, L"Moved 2 times off a core other programs kept busy; last at 15:20"));
+    json.replace(json.find("\"moves\":2"), 9, "\"moves\":0");
+    CHECK(Has(UiViews::Status(Json(json), Clock()), L"Moves to an idle core when other programs keep this one busy"));
+    json.replace(json.find("\"enabled\":true,\"running\":true,\"dwell_seconds\""), 15, "\"enabled\":false,");
+    CHECK(Has(UiViews::Status(Json(json), Clock()), L"Summarized from their titles only"));
+    // Nothing reused or withheld yet: no rows for them.
+    const UiViews::Document plain = UiViews::Status(Json(StatusJson(false, true)), Clock());
+    CHECK(!Has(plain, L"used again without the model"));
+    CHECK(!Has(plain, L"never recorded"));
+    CHECK(!Has(plain, L"App windows"));
+}
+
+TEST(Ui, AnAppWindowShowsWhatItShowedAndHowItWasSummarized)
+{
+    const std::string json = std::string("{\"ok\":true,\"activities\":[{\"type\":\"focus\",\"action\":\"focus\",\"start_ms\":") + N(T - 20 * kMin) +
+        ",\"end_ms\":" + N(T - 5 * kMin) + ",\"active_secs\":600,\"app\":\"ms-teams.exe\",\"subject\":{\"key\":\"app:teams#chat | alice smith\","
+        "\"kind\":\"app\",\"display\":\"Chat with Alice Smith \\u2014 Microsoft Teams\",\"context\":\"Chat with Alice Smith\",\"state\":\"ready\"},"
+        "\"summary\":{\"brief\":\"Chat with Alice Smith in Microsoft Teams\",\"method\":\"title\"}}],\"next_cursor\":null}";
+    const UiViews::Document d = UiViews::Activity(Json(json), 3600, false, Clock());
+    CHECK(Has(d, L"Chat with Alice Smith \x2014 Microsoft Teams"));
+    CHECK(HasStyled(d, L"From the window title", UiViews::Style::Note));
 }
 
 TEST(Ui, StatusBarSummarizesRecordingSummariesAndTheProcessor)

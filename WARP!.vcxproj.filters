@@ -51,6 +51,9 @@
     <ClInclude Include="SystemProcessClassifier.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="MainWindow.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="UiViews.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="AppContentCapture.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="AppContext.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="ContentSketch.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="UrlCanonicalizer.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="UsnJournalReader.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="WARP!.h"><Filter>Header Files</Filter></ClInclude>
@@ -96,6 +99,9 @@
     <ClCompile Include="SystemProcessClassifier.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="MainWindow.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="UiViews.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="AppContentCapture.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="AppContext.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="ContentSketch.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="UrlCanonicalizer.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="UsnJournalReader.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="WARP!.cpp"><Filter>Source Files</Filter></ClCompile>

@@ -1,6 +1,6 @@
 # WARP — Windows Activity Reasoning Platform
 
-[![Version](https://img.shields.io/badge/version-7.0.0-informational)](#install)
+[![Version](https://img.shields.io/badge/version-7.1.0-informational)](#install)
 [![Platform](https://img.shields.io/badge/Windows%2010%2F11-ARM64%20%C2%B7%20x64-0078d6)](#requirements)
 [![Model](https://img.shields.io/badge/model-Qwen3.5%202B%20%2F%200.8B%20(local)-2ea44f)](ARCHITECTURE.md#9-model-runtime)
 [![CPU](https://img.shields.io/badge/CPU-one%20core-orange)](ARCHITECTURE.md#2-processes-and-the-single-processor-guarantee)
@@ -8,8 +8,8 @@
 
 WARP is a Windows agent that understands what you work on. It records which documents, images,
 apps and web pages you use, and for each of them it keeps a one-line and a two-to-three-sentence
-summary of **what it is about** — written from the item's content by a Qwen3.5 model that runs
-entirely on your PC. From those it writes brief and detailed summaries of any period ("the last
+summary of **what it is about** — written from the item's content (for an app, from what its window
+showed) by a Qwen3.5 model that runs entirely on your PC. From those it writes brief and detailed summaries of any period ("the last
 hour", "this morning", every hour of the day). Other apps, such as a search app, read all of it
 through a local API to understand what matters to you.
 
@@ -54,16 +54,21 @@ it is in the foreground while you work, or you launch or visit it.
 
 | Kind | How the summary is made |
 | --- | --- |
-| Documents | Text read with the Windows IFilters — the same filters Windows Search uses (Word, Excel, PowerPoint, PDF, RTF, OpenDocument, HTML, ...) — or directly for plain text, Markdown and source code; summarized by Qwen3.5 |
-| Images | Decoded with the Windows Imaging Component (any installed codec, EXIF orientation applied) and described by Qwen3.5's vision model |
-| Apps | 331 well-known apps have hand-written summaries in a catalog that ships inside WARP; other apps are described once from their version information |
-| Web pages | The visible text of a page you keep in the foreground for 10 seconds, read through UI Automation and summarized by Qwen3.5 (the text itself is never stored) |
+| Documents | Text read with the Windows IFilters — the same filters Windows Search uses (Word, Excel, PowerPoint, PDF, RTF, OpenDocument, HTML, ...) — or directly for plain text, Markdown and source code; summarized by Qwen3.5. A file whose size and last-modified time have not changed since its summary is not read again |
+| Images | Decoded with the Windows Imaging Component (any installed codec, EXIF orientation applied) and described by Qwen3.5's vision model; unchanged files are not described again |
+| Apps | **What the window showed.** After you have used a window for 15 seconds its visible text — a chat, an e-mail, a terminal's screen — is read through UI Automation and summarized by Qwen3.5. Windows that show a document or image are summarized from the file instead, and file managers by their title only (a folder listing can name files from anywhere). Until then, or when an app shows no text, what its **title** names: a chat and its people ("Chat with Alice Smith and Bob Jones in Microsoft Teams"), a mail folder or message, a folder. Only an app whose window names nothing more uses its description from the 331-app catalog that ships inside WARP (other apps: their version information) |
+| Web pages | The visible text of a page you keep in the foreground for 10 seconds, read through UI Automation and summarized by Qwen3.5. A page that has not changed (a near-duplicate check that ignores counters and clocks) keeps its summary; a changed page is summarized again at most every 30 minutes. Browser profile names ("- Work") are not part of page titles |
 
 Each summary has a **brief** (one line) and a **detailed** version (two or three sentences) and is
-stored with the activity it describes; a document that changes gets a new summary version.
+stored with the activity it describes; an item that changes gets a new summary version, and the
+activity of each time keeps the version that described it then. Read text is never stored — only
+the summaries. **Password-protected and encrypted documents are never recorded at all.**
 
 **Summarizes periods.** For any time window — and automatically for every hour — WARP picks the
-most significant items and writes a brief and a detailed summary from their item summaries.
+most significant items, writes the detailed summary from their two-to-three-sentence summaries and
+then condenses the brief one from that detailed text, so both say what you worked on, not only which
+files you used. While a newer summary of a period is being written, the one written minutes earlier
+is shown.
 
 **Shares it with apps.** A local named-pipe API (v3) answers "what is this file about?", "what was
 the user doing in the last hour?", "find the page I read about X" and helps a search app rank its
@@ -111,9 +116,11 @@ Uninstall:
 & "$env:ProgramFiles\WARP\WARP!.exe" --uninstall --remove-data   # ... and delete %LOCALAPPDATA%\WARP
 ```
 
-Upgrading from WARP 6: install over it. WARP 7 removes the files WARP 6 shipped (ONNX Runtime,
-old models), keeps the old database untouched as `activity.db.v<version>-<time>` and starts a new
-one — WARP 7 does not migrate WARP 6 data.
+Upgrading from WARP 7.0: install over it; the database is upgraded in place (schema 6 to 7) and
+keeps its history. Upgrading from WARP 6: install over it. WARP 7 removes the files WARP 6 shipped
+(ONNX Runtime, old models), keeps the old database untouched as `activity.db.v<version>-<time>` and
+starts a new one — WARP 7 does not migrate WARP 6 data. An archived WARP 6 database can be large;
+delete it once you no longer need it.
 
 ## Using WARP
 
@@ -127,11 +134,11 @@ today, or everything; *Exit* (until the next sign-in).
 
 | Tab | Shows | Controls |
 | --- | --- | --- |
-| Overview | The summary of a period - *In brief* and *In detail* - with the items it is based on and their one-line summaries, and whether the model wrote it | Period, kinds of items, Refresh |
+| Overview | The summary of a period - *In brief* and *In detail* - with the items it is based on and their one-line summaries, and whether the model wrote it; while a newer one is being written, the earlier one is shown with a note | Period, kinds of items, Refresh |
 | Activity | What you used, newest first and grouped by day: each item, what you did with it (opened, edited, visited, launched, how long) and its summary | Period, kinds, *Details* (the 2-3 sentence summaries), Refresh |
 | Summaries | Stored overviews of past periods, including the hourly digests | Period (24 hours, 7 or 30 days), *Details*, Refresh |
 | Search | Items whose names or summaries match, with where they are and when they were last used | Search box, kinds, *Details*, Search |
-| Status | Health in plain language: each capture source, the model and its queue, the one-core limit, storage, log warnings | *Copy details* (the full status as JSON), Refresh |
+| Status | Health in plain language: each capture source (including how many app windows were read), the model and its queue, summaries reused, the one-core limit and its moves, storage and withheld documents, log warnings | *Copy details* (the full status as JSON), Refresh |
 
 The header has *Pause* (for 15 minutes, 1 hour or until tomorrow morning) / *Resume*, and the
 **⋯** menu: *Delete activity* (last 15 minutes, last hour, today, or everything - always confirmed
@@ -186,13 +193,15 @@ them every 30 seconds.
 | --- | --- | --- | --- |
 | `SummariesEnabled` | DWORD | 1 | Summarize items and periods |
 | `SummaryModel` | string | `qwen3.5-2b` | `qwen3.5-2b` or `qwen3.5-0.8b` (the other one is used if the chosen one is missing) |
-| `SummarizeDocuments`, `SummarizeImages`, `SummarizeWebPages`, `SummarizeApps` | DWORD | 1 | Per kind; off means no summaries of that kind are written (and, for web pages, no page text is read) |
+| `SummarizeDocuments`, `SummarizeImages`, `SummarizeWebPages`, `SummarizeApps` | DWORD | 1 | Per kind; off means no summaries of that kind are written (and, for web pages and apps, no text is read) |
+| `SummarizeAppContent` | DWORD | 1 | Read and summarize what app windows show; 0 = app windows are summarized from their titles only |
 | `SummarizeOnBattery` | DWORD | 1 | Summarize while on battery power |
 | `MaxDocumentChars` | DWORD | 3000 | Characters of a document or page given to the model (500-16000) |
 | `WebPageDwellSeconds` | DWORD | 10 | Seconds a page must stay in the foreground before its text is read (3-600) |
+| `AppContentDwellSeconds` | DWORD | 15 | Seconds of use of an app window before its text is read (10-600) |
 | `ContextRefreshMinutes` | DWORD | 15 | Background refresh of the last hour's summary (0 = off, up to 1440) |
 | `ModelIdleSeconds` | DWORD | 300 | Unload the model after this long without work (30-86400) |
-| `CpuCore` | DWORD | -1 (automatic) | Logical processor WARP runs on (0-63); automatic picks the most efficient core |
+| `CpuCore` | DWORD | -1 (automatic) | Logical processor WARP runs on (0-63); automatic picks the most efficient core and moves to an idle one when other programs keep it busy |
 
 **Capture and privacy**
 
@@ -218,12 +227,18 @@ them every 30 seconds.
 
 ## Privacy and security
 
-- **Content is read, never kept.** Document, page and image content exists only inside WARP's
-  helper processes and the request to the local model; only the summaries are stored. Keystrokes,
-  screenshots and clipboard contents are never recorded.
+- **Content is read, never kept.** Document, page, app-window and image content exists only in
+  memory, inside WARP's helper processes and the request to the local model; only the summaries are
+  stored, and a window's text is never stored even as an excerpt. Keystrokes, screenshots and
+  clipboard contents are never recorded.
 - **Never read:** private browsing windows, sign-in pages, excluded apps, sites, titles and folders,
   password-protected documents, online-only cloud files (reading would download them), network
-  locations.
+  locations; the windows of documents and images (they are read from their files, when WARP can tell
+  which file) and of file managers; in app windows, password fields and anything typed into an edit box.
+- **Protected documents are never recorded.** A password-protected or encrypted document (an Office
+  file stored encrypted, or a file its reader reports as password protected) is not recorded at all —
+  not even its name, including window titles that name it — and whatever was recorded about it before
+  is deleted. WARP keeps only hashes of each such item's path and name, so they stay out.
 - **Locked-down helpers.** Content is parsed and the model runs in separate processes with a
   restricted, low-integrity token, no privileges, a memory cap, no child processes and the same
   single processor. Code exploiting a broken parser could not change your files or settings or
@@ -239,7 +254,9 @@ them every 30 seconds.
 ## Performance
 
 WARP is designed to be invisible: one processor core at most, below-normal priority for model
-work, and no work on battery if you turn `SummarizeOnBattery` off.
+work, and no work on battery if you turn `SummarizeOnBattery` off. When other programs keep WARP's
+core busy, WARP and its helpers move together to an idle core (at most once every 10 seconds) instead
+of waiting. Unchanged documents, images, pages and windows are not summarized again.
 
 | | Qwen3.5-0.8B | Qwen3.5-2B (default) |
 | --- | --- | --- |
@@ -290,7 +307,7 @@ and every test. In short:
 
 ```powershell
 msbuild tests\WarpTests.vcxproj /p:Configuration=Release /p:Platform=x64 /m
-build\tests\x64\Release\WarpTests.exe                                     # 179 native tests
+build\tests\x64\Release\WarpTests.exe                                     # 213 native tests
 python tests\eval\summary_quality.py --warp-exe "x64\Release\WARP!.exe"   # summary quality gates
 python tests\run_tests.py                                                 # Python tests
 ```
@@ -308,6 +325,7 @@ integration test, and publishes signed (when configured) packages with `SHA256SU
 | `CpuLimit.*`, `WorkerIpc.*` | Single-processor pinning; sandboxed helper processes and their protocol |
 | `ContentExtract.*`, `InferenceWorker.*` | The content and inference helper processes |
 | `SummaryEngine.*`, `SummaryPrompts.*`, `AppCatalog.*` | Summary scheduling, prompts and validation, the app catalog |
+| `AppContext.*`, `AppContentCapture.*`, `ContentSketch.*` | What app window titles name; reading what app windows show; "has it changed?" sketches |
 | `ActivityStore.*`, `SummaryStore.cpp`, `Evidence.*` | SQLite storage, subjects and summaries, provenance |
 | `FileCapture.*`, `LaunchCapture.*`, `FocusTracker.*`, `WebCapture.*`, `AddressBarReader.*`, `PresenceMonitor.*`, ... | Capture |
 | `ApiServer.*`, `ContextIntelligence.*`, `SearchRanking.h` | The API and search context |
@@ -326,9 +344,14 @@ integration test, and publishes signed (when configured) packages with `SHA256SU
   misstate details; treat them as descriptions, not facts. 0.8B is noticeably less precise than 2B.
 - **Web pages:** only pages that stay in the foreground are read; pages that expose little text to
   UI Automation (canvas apps, some PDFs and videos) are summarized from their title.
+- **App windows:** apps that draw their own text (for example Sublime Text, games, canvas apps)
+  expose none to UI Automation and are summarized from their titles. What a window of an app whose
+  title names only the app (WhatsApp) showed belongs to that visit: it appears with the visit's
+  activity and in overviews, but search finds the app by its own summary.
 - **Interim process model:** one elevated agent per user, started by a logon task. Without the
   task, WARP runs unelevated without kernel file and launch capture.
-- **No migration from WARP 6.** API v2 clients must move to API v3 ([migration](API.md#migrating-from-api-v2)).
+- **No migration from WARP 6** (WARP 7.0 databases are upgraded in place). API v2 clients must move to
+  API v3 ([migration](API.md#migrating-from-api-v2)).
 - **Code signing** needs a certificate; CI signs only when the signing secrets are configured.
 - Not implemented: notification capture, auto-update, an MSI installer.
 

@@ -26,6 +26,7 @@
 #include "LaunchCapture.h"
 #include "WebCapture.h"
 #include "FocusTracker.h"
+#include "AppContentCapture.h"
 #include "DocResolver.h"
 #include "PresenceMonitor.h"
 #include "ClipboardMonitor.h"
@@ -56,7 +57,7 @@
 #pragma comment(lib, "advapi32.lib")
 
 #define MAX_LOADSTRING 100
-#define WARP_PRODUCT_VERSION "7.0.0"
+#define WARP_PRODUCT_VERSION "7.1.0"
 
 // ---------- Global Variables ----------
 HINSTANCE hInst;
@@ -73,6 +74,7 @@ FileCapture         g_files;
 LaunchCapture       g_launch;
 WebCapture          g_web;
 FocusTracker        g_focus;
+AppContentCapture   g_appContent;     // what app windows show (UI Automation), for their summaries
 ClipboardMonitor    g_clipboard;
 PrintMonitor        g_print;
 
@@ -229,6 +231,7 @@ namespace
         c.documents = s.summarizeDocuments;
         c.images = s.summarizeImages;
         c.apps = s.summarizeApps;
+        c.appContent = s.summarizeAppContent;
         c.web = s.summarizeWebPages;
         c.maxDocumentChars = s.maxDocumentChars;
         c.contextRefreshMinutes = s.contextRefreshMinutes;
@@ -1087,7 +1090,8 @@ namespace
                 return false;
             }
         }
-        if (Settings::Instance().IsExcludedPath(path)) return false;
+        // Excluded: FocusTracker then records only the app (no title) and the window is never read.
+        if (Settings::Instance().IsExcludedPath(path)) { out.resolution = "excluded"; return false; }
         out.key = EntityKey::FileKey(path);
         out.display = path;
         out.type = "file";
@@ -1135,6 +1139,10 @@ namespace
          .KV("excluded_dropped", wb.excludedDropped).KV("uia_requests", wb.uiaRequests).KV("uia_timeouts", wb.uiaTimeouts)
          .KV("uia_failures", wb.uiaFailures).KV("page_texts", wb.pageTexts).KV("page_text_failures", wb.pageTextFailures)
          .KV("last_event_ms", wb.lastEventMs).EndObject();
+        const AppContentCapture::Stats ac = g_appContent.GetStats();
+        w.Key("app_content").BeginObject().KV("enabled", cfg.summarizeAppContent).KV("running", g_appContent.IsRunning())
+         .KV("dwell_seconds", (int64_t)cfg.appContentDwellSeconds).KV("reads", ac.reads).KV("failures", ac.failures)
+         .KV("last_read_ms", ac.lastReadMs).EndObject();
         w.KV("focus_enabled", cfg.captureFocus);
         w.EndObject();
         PresenceSnapshot ps = PresenceMonitor::Instance().GetSnapshot();
@@ -1148,10 +1156,14 @@ namespace
         const bool single = CpuLimit::Verify(&live);
         char mask[32];
         sprintf_s(mask, "0x%llx", (unsigned long long)live);
-        w.Key("cpu").BeginObject().KV("limited", g_cpu.applied && single).KV("processor", (int64_t)g_cpu.index)
-         .KV("group", (int64_t)g_cpu.group).KV("affinity_mask", mask).KV("efficiency_class", (int64_t)g_cpu.efficiencyClass)
+        const CpuLimit::State cpuNow = CpuLimit::Current();
+        const CpuLimit::BalancerStats bal = CpuLimit::GetBalancerStats();
+        w.Key("cpu").BeginObject().KV("limited", g_cpu.applied && single).KV("processor", (int64_t)cpuNow.index)
+         .KV("group", (int64_t)g_cpu.group).KV("affinity_mask", mask).KV("efficiency_class", (int64_t)cpuNow.efficiencyClass)
          .KV("heterogeneous", g_cpu.heterogeneous).KV("system_processors", (int64_t)g_cpu.systemProcessors)
-         .KV("selection", g_cpu.reason).EndObject();
+         .KV("selection", g_cpu.reason).KV("started_on", (int64_t)g_cpu.index).KV("balancing", bal.running)
+         .KV("moves", (int64_t)bal.moves).KV("last_move_ms", bal.lastMoveMs)
+         .KV("other_work_share", (int64_t)(bal.othersBusy * 100 + 0.5)).EndObject();
         if (full) w.KV("data_dir", g_dataDir);
         w.KV("elevated", IsElevated()).KV("headless", g_headless).KV("logon_task_installed", g_taskInstalled);
     }
@@ -1296,11 +1308,24 @@ void StartUiSubsystems()
         g_store.RecordFocus(std::move(r));
     });
     if (cfg.captureFocus) g_focus.Start();
+    // What app windows show, read after the person has spent a while on them: summarized in memory, never stored.
+    g_appContent.Start(&g_focus, []() {
+        const WarpSettings live = Settings::Instance().Get();
+        AppContentCapture::Options o;
+        o.enabled = live.summariesEnabled && live.summarizeApps && live.summarizeAppContent && live.captureFocus &&
+                    !Settings::Instance().IsPaused((int64_t)time(nullptr));
+        o.dwellSeconds = live.appContentDwellSeconds;
+        o.maxChars = (size_t)(std::max)(2000, live.maxDocumentChars * 2);
+        return o;
+    }, [](AppText&& t) { g_engine.SubmitAppText(std::move(t)); });
 
     g_subsystemsUp = true;
     g_capturePausedApplied = false;
     ApplyPauseState();
     CheckpointCoverage();
+
+    // Automatic processor choice: keep WARP off a processor other programs are keeping busy.
+    if (g_cpu.applied) CpuLimit::StartBalancer();
 
     // RUN-5 supervisor thread: every 30 s restart dead ETW consumers with backoff, poll lost events,
     // reconcile sources with Settings, and retry a file capture that could not start at all.
@@ -1320,12 +1345,14 @@ void StartUiSubsystems()
                 g_store.SetRetention(live.rawRetentionDays, live.summaryRetentionDays);
                 g_engine.UpdateConfig(EngineConfigFrom(live));
                 // The single-processor limit must stay in force (another tool may have changed the affinity).
+                // The processor itself may differ from startup: the balancer moves WARP off busy ones.
                 DWORD_PTR liveMask = 0;
-                if (g_cpu.applied && (!CpuLimit::Verify(&liveMask) || liveMask != g_cpu.mask))
+                const CpuLimit::State cpuNow = CpuLimit::Current();
+                if (g_cpu.applied && (!CpuLimit::Verify(&liveMask) || liveMask != cpuNow.mask))
                 {
                     WARP_LOG_WARN("main", "processor affinity changed to 0x%llx; restoring 0x%llx",
-                                  (unsigned long long)liveMask, (unsigned long long)g_cpu.mask);
-                    CpuLimit::ApplyMask(g_cpu.mask);
+                                  (unsigned long long)liveMask, (unsigned long long)cpuNow.mask);
+                    CpuLimit::Reassert();
                 }
                 Log::SetMinLevel((Log::Level)(std::max)(0, (std::min)(3, live.logLevel)));
                 g_files.Heartbeat();
@@ -1357,6 +1384,8 @@ void StopSubsystems()
     if (g_supervisorThread.joinable()) g_supervisorThread.join();   // no heartbeat races the shutdown
     if (g_supervisorStop) { CloseHandle(g_supervisorStop); g_supervisorStop = nullptr; }
 
+    CpuLimit::StopBalancer();
+    g_appContent.Stop();                                     // before the focus tracker it reads from
     g_engine.Stop();                                         // wakes API callers waiting for a summary; stops the workers
     g_api.Stop();
     g_focus.Stop();                                          // emits the open focus session

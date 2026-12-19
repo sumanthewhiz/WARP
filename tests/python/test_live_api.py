@@ -6,9 +6,10 @@ Runs only when WARP_LIVE_API=1: CI's integration step starts ``WARP!.exe --headl
     $env:WARP_LIVE_API = "1"; python -m pytest tests/python/test_live_api.py -m live -v
 
 Checks the pipe from the runner and from an admin-filtered, medium-integrity token (the access a
-normal app has), the single-processor limit, the API v3 contract, and that a document registered
-as recently opened gets a summary. WARP_LIVE_REQUIRE_MODEL=1 additionally requires that summary to
-be written by the model (CI's model job).
+normal app has), the single-processor limit, the API v3 contract, that a document registered as
+recently opened gets a summary that records the file's last-write time, and that a password-protected
+(encrypted) document registered the same way leaves no trace. WARP_LIVE_REQUIRE_MODEL=1 additionally
+requires the document's summary to be written by the model (CI's model job).
 """
 
 from __future__ import annotations
@@ -71,15 +72,21 @@ def test_standard_user_client_can_connect(pipe_ready):
 def test_status_reports_store_cpu_limit_and_summaries(pipe_ready):
     s = warp_pipe.call({"op": "GetStatus"})
     print(s)
-    assert s["store"]["schema_version"] == 6
+    assert s["store"]["schema_version"] == 7
     assert s["store"]["write_errors"] == 0
+    assert isinstance(s["store"]["withheld"], int)
     cpu = s["cpu"]
     assert cpu["limited"], cpu
     assert _single_bit(int(cpu["affinity_mask"], 16)), cpu
+    assert isinstance(cpu["balancing"], bool) and isinstance(cpu["moves"], int), cpu
     summaries = s["summaries"]
     assert summaries["enabled"]
     assert summaries["running"]
     assert summaries["app_catalog_entries"] >= 300
+    assert isinstance(summaries["reused"], int) and isinstance(summaries["withheld"], int), summaries
+    app_content = s["capture"]["app_content"]
+    assert app_content["enabled"] and app_content["running"], app_content
+    assert 10 <= app_content["dwell_seconds"] <= 600, app_content
     if REQUIRE_MODEL:
         assert summaries["model_state"] != "unavailable", summaries
 
@@ -211,12 +218,45 @@ def test_a_recently_opened_document_gets_a_summary(pipe_ready):
         assert summary, f"no summary for {target}: {result}"
         print(summary)
         assert summary["method"] in ("model", "extractive")
+        # The version summarized is recorded with its last-write time (an unchanged file is never read again).
+        assert summary.get("modified_ms") == target.stat().st_mtime_ns // 1_000_000, summary
         if REQUIRE_MODEL:
             assert summary["method"] == "model", summary
             text = (summary["brief"] + " " + summary["detailed"]).lower()
             assert any(k in text for k in ("irrigation", "greenhouse", "tomato", "water")), summary
         search = warp_pipe.call({"op": "SearchActivity", "query": "greenhouse irrigation"})
         assert any(r["subject"]["display"] == target.name for r in search["results"]), search
+    finally:
+        for p in folder.glob("*"):
+            p.unlink(missing_ok=True)
+        folder.rmdir()
+
+
+def test_a_password_protected_document_leaves_no_trace(pipe_ready):
+    if pipe_ready.get("session_id", 0) == 0:
+        pytest.skip("the job runs in Session 0 (services), where WARP by design records no user activity")
+    folder = _documents_dir() / f"WarpCI-{uuid.uuid4().hex[:8]}"
+    folder.mkdir()
+    # A password-protected Office document is an OLE compound file (the encrypted package) behind its OOXML name.
+    target = folder / "salary-review-2027.docx"
+    target.write_bytes(bytes.fromhex("D0CF11E0A1B11AE1") + bytes(1016))
+    before = warp_pipe.call({"op": "GetStatus"})["store"]["withheld"]
+    try:
+        _add_to_recent(target)
+        deadline = time.monotonic() + 120
+        withheld = before
+        while time.monotonic() < deadline and withheld == before:
+            time.sleep(1)
+            withheld = warp_pipe.call({"op": "GetStatus"})["store"]["withheld"]
+        assert withheld == before + 1, f"the protected document was not withheld ({before} -> {withheld})"
+        result = warp_pipe.call({"op": "GetSubjectSummaries", "keys": [str(target)]})["results"][0]
+        assert not result.get("found"), result
+        page = warp_pipe.call({"op": "QueryActivity", "window_secs": 3600, "limit": 500})
+        assert page["ok"], page
+        assert not any(target.name.lower() in (a["subject"]["key"] + " " + a["subject"]["display"]).lower()
+                       for a in page["activities"]), page
+        search = warp_pipe.call({"op": "SearchActivity", "query": "salary review"})
+        assert not any(r["subject"]["display"] == target.name for r in search["results"]), search
     finally:
         for p in folder.glob("*"):
             p.unlink(missing_ok=True)

@@ -26,4 +26,7 @@ namespace DocResolver
 
     // True for apps whose windows are documents (editors, Office, PDF readers, viewers).
     bool IsDocumentApp(const std::wstring& exeNameLower);
+
+    // The parts of a (normalized) title between its separators (" - ", " — ", " – ", " | ").
+    std::vector<std::wstring> TitleSegments(const std::wstring& normalizedTitle);
 }

@@ -1,4 +1,4 @@
-WARP - Windows Activity Reasoning Platform (version 7.0.0)
+WARP - Windows Activity Reasoning Platform (version 7.1.0)
 ==========================================================
 
 WARP is a background agent for Windows 10/11. It notices which
@@ -25,9 +25,16 @@ WHAT IT RECORDS
 
   To write a summary WARP reads the text of the document or web page,
   or the picture, inside a locked-down helper process and gives it to
-  the local model. The content itself is never stored - only the
-  summary. WARP never records keystrokes, screenshots or clipboard
-  content.
+  the local model. For an app, it reads what the app's window shows
+  (a chat, an e-mail, a terminal's screen) once you have used the
+  window for 15 seconds; until then, or when an app shows no text,
+  the summary says what the window's title names (for example "Chat
+  with Alice Smith in Microsoft Teams"). Windows that show a document
+  or picture are summarized from the file instead, and file managers
+  only by their title. The content
+  itself is never stored - only the summary. Files, pages and windows
+  that have not changed are not summarized again. WARP never records
+  keystrokes, screenshots or clipboard content.
 
 
 PRIVACY
@@ -37,8 +44,12 @@ PRIVACY
     recording".
   * Private / InPrivate / Incognito windows, sign-in pages, password
     managers and the apps, sites, window titles and folders you exclude
-    are never recorded or read. Password-protected documents, online-
-    only cloud files and network locations are never read.
+    are never recorded or read. Online-only cloud files and network
+    locations are never read; in app windows, password fields and
+    anything typed into a box are never read.
+  * Password-protected and encrypted documents are never recorded at
+    all - not even their names, nor window titles that name them -
+    and anything recorded about them before is deleted.
   * Passwords, card numbers and key-like text are removed before the
     model sees a document and again from what it writes.
   * Pause, turn summaries off (per kind) or delete history at any time;
@@ -71,8 +82,10 @@ INSTALL
   Double-clicking WARP!.exe also works: it offers to install, or starts
   WARP if it is already installed.
 
+  Upgrading from WARP 7.0: install over it; your history is kept.
   Upgrading from WARP 6: WARP 7 keeps your old history file untouched
-  (activity.db.v<version>-<time>) and starts a new one.
+  (activity.db.v<version>-<time>) and starts a new one. Delete that
+  file once you no longer need it.
 
 
 UNINSTALL
@@ -129,9 +142,12 @@ SETTINGS
     SummaryModel (string)     qwen3.5-2b   or qwen3.5-0.8b (smaller, faster)
     SummarizeDocuments, SummarizeImages, SummarizeWebPages,
     SummarizeApps             1    set 0 to stop summarizing that kind
+    SummarizeAppContent       1    set 0 to summarize app windows from
+                                   their titles only
     SummarizeOnBattery        1    set 0 to wait for AC power
     MaxDocumentChars          3000 characters of a document the model reads
     WebPageDwellSeconds       10   seconds in front before a page is read
+    AppContentDwellSeconds    15   seconds of use before a window is read
     CpuCore                   -1   processor core to use (-1 = automatic)
     RawRetentionDays          30   raw history, 1-3650 days
     SummaryRetentionDays      395  items and summaries, 7-3650 days
@@ -156,7 +172,8 @@ SETTINGS
 PERFORMANCE
 -----------
   WARP uses one processor core at most, and its model runs at low
-  priority, so summaries wait while that core is busy. On a typical
+  priority, so summaries wait while that core is busy; when other
+  programs keep it busy, WARP moves to an idle core. On a typical
   laptop core a document takes about half a minute (0.8B model) to a
   minute or more (2B), an image a minute or two; known apps are
   instant. The model uses 2 to 3 GB of memory while working (2B;

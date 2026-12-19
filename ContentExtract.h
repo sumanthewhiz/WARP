@@ -28,6 +28,9 @@ namespace ContentExtract
     // Human label for prompts: "Word document", "PDF document", "Markdown file", "C++ source file", ...
     std::string TypeLabel(const std::wstring& ext);
     bool IsOfficeOpenXml(const std::wstring& ext);
+    // True when the file starts with the OLE compound-file signature. An Office Open XML file stored that way is
+    // encrypted (a password to open, or rights management). Reads 8 bytes; never call it for a cloud placeholder.
+    bool IsCompoundFile(const std::wstring& path);
 
     // ---- pure helpers (unit tested) ----
     // Decodes raw file bytes: BOM (UTF-8/UTF-16LE/UTF-16BE), BOM-less UTF-8 or UTF-16, else the ANSI

@@ -156,6 +156,26 @@ struct FocusTrackerTestAccess
         tracker.EndLocked(start + 40000, out, "window_closed");
         return out;
     }
+    // A Word window 45 s into its focus episode, checkpointed 15 s ago.
+    struct SessionAndRows { FocusTracker::ActiveSession session; std::vector<FocusEventRecord> rows; bool ok = false; };
+    static SessionAndRows Session(const std::string& resolution, int activeBefore, int activeNow)
+    {
+        FocusTracker tracker;
+        const int64_t now = StoreUtil::NowMs();
+        tracker.m_haveCur = true;
+        tracker.m_cur.startMs = now - 45000;
+        tracker.m_cur.episodeId = "focus:session";
+        tracker.m_cur.exeName = L"WINWORD.EXE";
+        tracker.m_cur.exePath = L"C:\\WarpEvidence\\WINWORD.EXE";
+        tracker.m_cur.title = L"Offer Letter.docx - Word";
+        tracker.m_cur.doc.resolution = resolution;
+        tracker.m_cur.activeSecs = activeBefore;
+        SessionAndRows r;
+        tracker.CheckpointLocked(now - 15000, true, "checkpoint", r.rows);
+        tracker.m_cur.activeSecs = activeNow;
+        r.ok = tracker.GetCurrentSession(r.session);
+        return r;
+    }
 };
 
 struct EvidenceReadTestAccess
@@ -213,6 +233,28 @@ TEST(Evidence, HalfOpenIntervalsAndAsOfExcludeLateArrivals)
     const auto after = f.store.ReadEvidence((f.now - 100) * 1000, f.now * 1000, (f.now + 1) * 1000);
     CHECK_EQ(after.files.size(), size_t(2));
     CHECK_EQ(before.watermark, after.watermark);
+}
+
+TEST(Evidence, TheCurrentSessionCarriesItsWholeEpisodesActiveTime)
+{
+    // Rows are checkpointed every 30 s and the session's counters restart with each: what the person has spent on the
+    // window in this episode is the sum (AppContentCapture's dwell and re-read rules depend on it).
+    const auto plain = FocusTrackerTestAccess::Session("", 28, 12);
+    REQUIRE(plain.ok);
+    REQUIRE(plain.rows.size() == 1);
+    CHECK_EQ(plain.rows[0].activeSecs, 28);
+    CHECK_EQ(plain.session.activeSecsSoFar, 12);
+    CHECK_EQ(plain.session.episodeActiveSecs, 40);
+    CHECK(!plain.session.redacted);
+    CHECK(plain.session.windowTitle == L"Offer Letter.docx - Word");
+    // A document in an excluded folder: only the app is known - no title in the row or the session, never read.
+    const auto excluded = FocusTrackerTestAccess::Session("excluded", 28, 12);
+    REQUIRE(excluded.ok);
+    REQUIRE(excluded.rows.size() == 1);
+    CHECK(excluded.rows[0].windowTitle.empty());
+    CHECK_EQ(excluded.rows[0].docResolution, std::string("excluded"));
+    CHECK(excluded.session.redacted);
+    CHECK(excluded.session.windowTitle.empty());
 }
 
 TEST(Evidence, CheckpointsAreIncrementalAndSurviveRestartWithoutDoubleCredit)
